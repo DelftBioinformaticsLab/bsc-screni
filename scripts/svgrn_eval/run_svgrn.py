@@ -11,6 +11,13 @@ Variants (controls):
                  gene-gene structure, keeps each gene's distribution
     shuffle_pos  stage 2 with cell positions permuted: tests whether space
                  adds anything (reuses the published stage-1 model)
+    latent_knn   positions replaced by a 2-D embedding of the expression kNN
+                 graph (Laplacian eigenmaps; 20 PCs of log1p counts, k = 20):
+                 SVGRN without any spatial input. Own stage 1, because stage 1
+                 also conditions on the position
+    latent_pca   the same with the first two expression PCs as positions
+Latent positions are rescaled so the median distance to the 10th nearest
+cell equals that of the real layout, which keeps the bandwidth W comparable.
 
 Writes <out>/<variant>/stage1/{RN_150.csv,stage1.pt}, per-cell stage-2 output
 in <out>/<variant>/cells/<cell>/, and <out>/<variant>/preds_stage{1,2}.npz
@@ -72,6 +79,30 @@ def _opt(**kw) -> SimpleNamespace:
     return SimpleNamespace(**base)
 
 
+def _knn_dist(xy: np.ndarray, k: int = 10) -> float:
+    from sklearn.neighbors import NearestNeighbors
+
+    d, _ = NearestNeighbors(n_neighbors=k + 1).fit(xy).kneighbors(xy)
+    return float(np.median(d[:, k]))
+
+
+def latent_positions(expr: np.ndarray, real_xy: np.ndarray, kind: str, seed: int) -> np.ndarray:
+    """2-D positions from expression only, on the length scale of the real layout."""
+    from sklearn.decomposition import PCA
+    from sklearn.manifold import SpectralEmbedding
+
+    z = np.log1p(expr)
+    z = (z - z.mean(0)) / (z.std(0) + 1e-8)
+    pcs = PCA(n_components=20, random_state=seed).fit_transform(z)
+    if kind == "latent_pca":
+        emb = pcs[:, :2]
+    else:
+        emb = SpectralEmbedding(n_components=2, affinity="nearest_neighbors", n_neighbors=20,
+                                random_state=seed).fit_transform(pcs)
+    emb = emb - emb.min(0)
+    return emb * (_knn_dist(real_xy) / _knn_dist(emb))
+
+
 def _rn_to_sender_receiver(path: Path) -> np.ndarray:
     # SVGRN saves adj_A as receiver x sender (eval.py transposes it)
     return pd.read_csv(path).to_numpy().T
@@ -82,7 +113,7 @@ def main() -> None:
     p.add_argument("--data", type=Path, required=True)
     p.add_argument("--targets", type=Path, required=True, help="One cell name per line")
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--variant", choices=["published", "shuffle_rna", "shuffle_pos"], default="published")
+    p.add_argument("--variant", choices=["published", "shuffle_rna", "shuffle_pos", "latent_knn", "latent_pca"], default="published")
     p.add_argument("--max-targets", type=int, default=None)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--epochs", type=int, default=150, help="Published: 150. Lower only for smoke tests")
@@ -112,6 +143,15 @@ def main() -> None:
     if args.variant == "shuffle_rna":
         for g in genes:
             df[g] = rng.permutation(df[g].to_numpy())
+    if args.variant.startswith("latent"):
+        real = df[["x", "y"]].to_numpy(float)
+        df[["x", "y"]] = latent_positions(df[genes].to_numpy(float), real, args.variant, args.seed)
+        from scipy.stats import spearmanr
+        from scipy.spatial.distance import pdist
+        sub = rng.choice(len(df), min(500, len(df)), replace=False)
+        rho = spearmanr(pdist(real[sub]), pdist(df[["x", "y"]].to_numpy()[sub])).statistic
+        print(f"latent positions ({args.variant}): 10-NN distance {_knn_dist(df[['x', 'y']].to_numpy()):.2f} "
+              f"(real {_knn_dist(real):.2f}); distance correlation with real layout rho = {rho:.3f}", flush=True)
     # one input file per array task, so parallel chunks never read a half-written file
     data_csv = out / ("input.csv" if args.chunk is None else f"input_chunk{args.chunk}.csv")
     df.to_csv(data_csv)
