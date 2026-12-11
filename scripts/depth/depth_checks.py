@@ -71,7 +71,7 @@ def main():
     # per SEA-AD layer: median computed depth (compare with SEA-AD's layer medians)
     lay = cells[ann].groupby("Layer annotation")[["Normalized depth from pia"] + METHODS].median().round(3)
     lay.to_csv(a.out / "layer_medians.csv")
-    S["layer_medians"] = lay.to_dict()
+    S["layer_medians"] = {c: {str(k): float(x) for k, x in lay[c].items()} for c in lay.columns}
 
     # nuclei: hand-over through matched_merfish_cell
     maps = pd.read_csv(a.maps, low_memory=False)
@@ -123,7 +123,7 @@ def main():
         t3 = pd.DataFrame({"n": g.size(), "median_abs_err": g.median().round(4)})
         t3.to_csv(a.out / "check3_holdout.csv")
         S["check3"] = {f"{k[0]}/{k[1]}": r.to_dict() for k, r in t3.iterrows()}
-        S["check3_section_correct"] = v.groupby(["scope", "method"])["section_correct"].mean().round(3).to_dict()
+        S["check3_section_correct"] = {f"{k[0]}/{k[1]}": float(x) for k, x in v.groupby(["scope", "method"])["section_correct"].mean().round(3).items()}
 
     # check 4: AD progression
     don = cells[~cells["in_wm"].astype(bool)].groupby("Donor ID").agg(
