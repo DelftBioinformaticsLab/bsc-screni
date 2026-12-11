@@ -1,0 +1,313 @@
+"""Cortical depth for every MERFISH cell, from the section's own geometry.
+
+SEA-AD annotated depth from pia on about 20% of MERFISH cells (one strip per
+section). This script computes depth for all cells of a section and checks it
+against that strip.
+
+Per section:
+  1. Raster the cells onto a grid (``--px`` µm pixels); tissue = smoothed
+     cell density above a threshold.
+  2. White matter (WM) = tissue where oligodendrocytes dominate the local mix.
+     Cortex = tissue minus WM.
+  3. Pia = tissue edge with no excitatory neuron close by (layer 1 is free of
+     them) and layer 2/3 IT neurons as the nearest excitatory cells. Other
+     tissue edges are cut edges.
+  4. Two depths, both 0 at pia and 1 at the WM border:
+       laplace   solve the Laplace equation on the cortex mask (Dirichlet 0/1
+                 on pia/WM, zero flux across cut edges); smooth, layer-like
+                 level sets that never cross.
+       distance  d_pia / (d_pia + d_wm) with straight-line distances.
+     ``depth_um`` is the straight distance to pia, in µm.
+
+Cells in WM get depth 1 (laplace and distance). Cells in a cortex component that
+does not touch both pia and WM get NaN.
+
+Writes <out>/cells.parquet-like CSV (one row per cell) and
+<out>/sections.csv (one row per section: found boundaries, agreement with the
+SEA-AD strip).
+
+Usage:
+    python scripts/depth/cortical_depth.py --out output/depth --sections S1 S2
+    python scripts/depth/cortical_depth.py --out output/depth            # all
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import time
+from pathlib import Path
+
+import h5py
+import numpy as np
+import pandas as pd
+from scipy import ndimage, sparse
+from scipy.sparse.linalg import spsolve
+from scipy.spatial import cKDTree
+from scipy.stats import spearmanr
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+log = logging.getLogger(__name__)
+
+MERFISH = Path("/tudelft.net/staff-umbrella/ScReNI/bsc-screni/data/seaad_spatial/"
+               "SEAAD_MTG_MERFISH.2024-12-11.h5ad")
+OBS_COLS = ["Donor ID", "Section", "Class", "Subclass", "Depth from pia",
+            "Normalized depth from pia", "Layer annotation", "Genes detected",
+            "Continuous Pseudo-progression Score"]
+EXCIT = "Neuronal: Glutamatergic"
+UPPER = "L2/3 IT"
+OLIGO = "Oligodendrocyte"
+CORTEX_LAYERS = ["L1", "L2/3", "L4", "L5", "L6"]
+
+
+# ---------------------------------------------------------------- loading
+def _read_elem(g):
+    try:
+        from anndata.io import read_elem
+    except ImportError:
+        from anndata.experimental import read_elem
+    return read_elem(g)
+
+
+def load_cells(path: Path = MERFISH) -> pd.DataFrame:
+    """obs columns + spatial coords, one row per cell, duplicates dropped."""
+    with h5py.File(path, "r") as f:
+        obs = _read_elem(f["obs"])
+        xy = np.asarray(f["obsm"]["spatial"][:])
+    df = obs[OBS_COLS].copy()
+    df["x"], df["y"] = xy[:, 0].astype(float), xy[:, 1].astype(float)
+    for c in ("Donor ID", "Section", "Class", "Subclass", "Layer annotation"):
+        df[c] = df[c].astype(str)
+    # same rule as screni.cell2map.data.drop_duplicate_cells: per (donor, x, y)
+    # keep the copy with whole-number 'Genes detected'
+    gd = df["Genes detected"].to_numpy(float)
+    key = pd.DataFrame({"d": df["Donor ID"].to_numpy(), "x": df["x"].to_numpy(),
+                        "y": df["y"].to_numpy(), "frac": ~np.isclose(gd, np.round(gd)),
+                        "i": np.arange(len(df))})
+    keep = np.sort(key.sort_values(["frac", "i"]).drop_duplicates(["d", "x", "y"])["i"].to_numpy())
+    log.info("loaded %d cells, dropped %d duplicates", len(df), len(df) - len(keep))
+    return df.iloc[keep]
+
+
+# ---------------------------------------------------------------- geometry
+def raster(xy: np.ndarray, px: float, pad: float):
+    lo = xy.min(0) - pad
+    shape = tuple(np.ceil((xy.max(0) + pad - lo) / px).astype(int) + 1)
+    ij = np.floor((xy - lo) / px).astype(int)
+    return lo, shape, ij
+
+
+def density(ij, shape, sigma, weights=None):
+    h = np.zeros(shape)
+    np.add.at(h, (ij[:, 0], ij[:, 1]), 1.0 if weights is None else weights)
+    return ndimage.gaussian_filter(h, sigma)
+
+
+def largest(mask, min_frac=0.0):
+    lab, n = ndimage.label(mask)
+    if n == 0:
+        return mask
+    sizes = ndimage.sum(mask, lab, range(1, n + 1))
+    keep = [i + 1 for i, s in enumerate(sizes) if s >= max(sizes.max() * min_frac, 1)]
+    return np.isin(lab, keep)
+
+
+def edge(mask):
+    return mask & ~ndimage.binary_erosion(mask, border_value=0)
+
+
+def boundaries(cells: pd.DataFrame, px: float, p: dict):
+    xy = cells[["x", "y"]].to_numpy()
+    lo, shape, ij = raster(xy, px, pad=4 * px)
+    s = p["sigma_um"] / px
+    dens = density(ij, shape, s)
+    cell_area_density = dens.max()
+    tissue = dens > p["tissue_frac"] * np.percentile(dens[dens > 0], 90)
+    tissue = ndimage.binary_closing(tissue, iterations=2)
+    tissue = ndimage.binary_fill_holes(tissue)
+    tissue = largest(tissue, min_frac=0.2)
+
+    oligo = density(ij, shape, p["mix_sigma_um"] / px,
+                    weights=(cells["Subclass"].to_numpy() == OLIGO).astype(float))
+    allc = density(ij, shape, p["mix_sigma_um"] / px)
+    frac = np.divide(oligo, allc, out=np.zeros_like(oligo), where=allc > 1e-9)
+    wm = tissue & (frac > p["wm_oligo_frac"])
+    wm = ndimage.binary_opening(wm, iterations=1)
+    wm = largest(wm, min_frac=0.25) if wm.sum() * px * px >= p["wm_min_area_um2"] else np.zeros_like(wm)
+    cortex = tissue & ~wm
+
+    # WM border: cortex pixels next to WM
+    wm_b = cortex & ndimage.binary_dilation(wm)
+    # pia: tissue edge, away from WM, with layer 1 between it and the first
+    # excitatory neurons, and those neurons mostly L2/3 IT
+    t_edge = edge(tissue) & cortex & ~ndimage.binary_dilation(wm, iterations=int(p["pia_wm_gap_um"] / px))
+    ex = cells["Class"].to_numpy() == EXCIT
+    pia = np.zeros_like(tissue)
+    if ex.sum() >= 20 and t_edge.any():
+        tree = cKDTree(xy[ex])
+        e_ij = np.argwhere(t_edge)
+        e_xy = lo + (e_ij + 0.5) * px
+        dist, _ = tree.query(e_xy)
+        upper = (cells["Subclass"].to_numpy()[ex] == UPPER)
+        nb = tree.query_ball_point(e_xy, p["pia_upper_radius_um"])
+        up_frac = np.array([upper[n].mean() if len(n) else 0.0 for n in nb])
+        ok = (dist > p["pia_l1_min_um"]) & (up_frac > p["pia_upper_frac"])
+        pia[tuple(e_ij[ok].T)] = True
+        pia = ndimage.binary_dilation(pia) & t_edge
+        pia = largest(pia, min_frac=0.15)
+    return dict(lo=lo, shape=shape, ij=ij, tissue=tissue, wm=wm, cortex=cortex,
+                pia=pia, wm_b=wm_b, px=px, dens_max=cell_area_density)
+
+
+def laplace(g):
+    """phi = 0 on pia, 1 on WM border, zero flux elsewhere; NaN off-domain."""
+    cortex, pia, wmb = g["cortex"], g["pia"], g["wm_b"] & ~g["pia"]
+    phi = np.full(cortex.shape, np.nan)
+    lab, n = ndimage.label(cortex)
+    good = [i for i in range(1, n + 1)
+            if pia[lab == i].any() and wmb[lab == i].any()]
+    dom = np.isin(lab, good)
+    if not dom.any():
+        return phi
+    unk = dom & ~pia & ~wmb
+    idx = -np.ones(cortex.shape, int)
+    idx[unk] = np.arange(unk.sum())
+    rows, cols, vals = [], [], []
+    diag = np.zeros(unk.sum())
+    b = np.zeros(unk.sum())
+    ui = np.argwhere(unk)
+    me = idx[unk]
+    H, W = cortex.shape
+    for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        ni, nj = ui[:, 0] + di, ui[:, 1] + dj
+        inb = (ni >= 0) & (ni < H) & (nj >= 0) & (nj < W)
+        ni_c, nj_c = np.clip(ni, 0, H - 1), np.clip(nj, 0, W - 1)
+        in_dom = inb & dom[ni_c, nj_c]
+        nu = in_dom & unk[ni_c, nj_c]
+        diag += in_dom
+        rows.append(me[nu]); cols.append(idx[ni_c[nu], nj_c[nu]]); vals.append(-np.ones(nu.sum()))
+        b += (in_dom & wmb[ni_c, nj_c]).astype(float)
+    A = sparse.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
+                          shape=(len(me), len(me))) + sparse.diags(diag)
+    phi[unk] = spsolve(A.tocsc(), b)
+    phi[pia & dom] = 0.0
+    phi[wmb & dom] = 1.0
+    return phi
+
+
+def distance_ratio(g):
+    px = g["px"]
+    d_pia = ndimage.distance_transform_edt(~g["pia"]) * px if g["pia"].any() else None
+    d_wm = ndimage.distance_transform_edt(~g["wm_b"]) * px if g["wm_b"].any() else None
+    ratio = None
+    if d_pia is not None and d_wm is not None:
+        ratio = d_pia / np.maximum(d_pia + d_wm, 1e-9)
+    return d_pia, d_wm, ratio
+
+
+# ---------------------------------------------------------------- per section
+def section_depth(cells: pd.DataFrame, px: float, p: dict):
+    g = boundaries(cells, px, p)
+    phi = laplace(g)
+    d_pia, d_wm, ratio = distance_ratio(g)
+    i, j = g["ij"][:, 0], g["ij"][:, 1]
+    in_wm = g["wm"][i, j]
+    out = pd.DataFrame(index=cells.index)
+    out["depth_laplace"] = np.where(in_wm, 1.0, phi[i, j])
+    out["depth_distance"] = np.where(in_wm, 1.0, ratio[i, j]) if ratio is not None else np.nan
+    out["depth_um"] = d_pia[i, j] if d_pia is not None else np.nan
+    out["thickness_um"] = (d_pia + d_wm)[i, j] if ratio is not None else np.nan
+    out.loc[in_wm, "thickness_um"] = np.nan
+    out["in_wm"] = in_wm
+    info = dict(px=px, tissue_mm2=g["tissue"].sum() * px * px / 1e6,
+                wm_mm2=g["wm"].sum() * px * px / 1e6,
+                pia_mm=g["pia"].sum() * px / 1e3, wm_border_mm=g["wm_b"].sum() * px / 1e3,
+                frac_cells_with_laplace=float(np.isfinite(out["depth_laplace"]).mean()))
+    return out, info, g, phi
+
+
+def agreement(cells: pd.DataFrame, dep: pd.DataFrame) -> dict:
+    ann = cells["Layer annotation"].isin(CORTEX_LAYERS).to_numpy() & \
+        np.isfinite(cells["Normalized depth from pia"].to_numpy(float))
+    res = {"n_annotated_cortex": int(ann.sum())}
+    truth = cells["Normalized depth from pia"].to_numpy(float)
+    for m in ("depth_laplace", "depth_distance"):
+        v = dep[m].to_numpy(float)
+        ok = ann & np.isfinite(v)
+        res[f"{m}_n"] = int(ok.sum())
+        if ok.sum() >= 30:
+            res[f"{m}_spearman"] = float(spearmanr(v[ok], truth[ok])[0])
+            res[f"{m}_mae"] = float(np.median(np.abs(v[ok] - truth[ok])))
+    t_um = cells["Depth from pia"].to_numpy(float)
+    v = dep["depth_um"].to_numpy(float)
+    ok = ann & np.isfinite(v)
+    if ok.sum() >= 30:
+        res["depth_um_mae"] = float(np.median(np.abs(v[ok] - t_um[ok])))
+    return res
+
+
+DEFAULTS = dict(sigma_um=40, tissue_frac=0.08, mix_sigma_um=100, wm_oligo_frac=0.6,
+                wm_min_area_um2=0.2e6, pia_wm_gap_um=300, pia_l1_min_um=60,
+                pia_upper_radius_um=400, pia_upper_frac=0.5)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--merfish", type=Path, default=MERFISH)
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--sections", nargs="*")
+    ap.add_argument("--px", type=float, default=25.0)
+    ap.add_argument("--plots", action="store_true", help="save a PNG per section")
+    args = ap.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+
+    cells = load_cells(args.merfish)
+    secs = args.sections or sorted(cells["Section"].unique())
+    rows, parts = [], []
+    for s in secs:
+        t0 = time.time()
+        c = cells[cells["Section"] == s]
+        dep, info, g, phi = section_depth(c, args.px, DEFAULTS)
+        info.update(agreement(c, dep))
+        info.update(section=s, donor=c["Donor ID"].iloc[0], n_cells=len(c),
+                    seconds=round(time.time() - t0, 1))
+        rows.append(info)
+        dep["section"] = s
+        parts.append(dep)
+        log.info("%s: %s", s, {k: (round(v, 3) if isinstance(v, float) else v) for k, v in info.items()})
+        if args.plots:
+            plot_section(c, dep, g, phi, args.out / "plots" / f"{s}.png")
+    pd.DataFrame(rows).to_csv(args.out / "sections.csv", index=False)
+    allc = pd.concat(parts)
+    allc = allc.join(cells[["Donor ID", "Subclass", "Layer annotation", "Depth from pia",
+                            "Normalized depth from pia", "Continuous Pseudo-progression Score"]])
+    allc.index.name = "merfish_cell"
+    allc.to_csv(args.out / "cells.csv.gz")
+    log.info("wrote %d cells, %d sections to %s", len(allc), len(rows), args.out)
+
+
+def plot_section(c, dep, g, phi, path):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig, ax = plt.subplots(1, 3, figsize=(18, 6))
+    ext = [g["lo"][1], g["lo"][1] + g["shape"][1] * g["px"], g["lo"][0] + g["shape"][0] * g["px"], g["lo"][0]]
+    ax[0].imshow(g["tissue"] * 1 + g["wm"] * 2 + g["pia"] * 3 + g["wm_b"] * 4, extent=ext, cmap="tab10", interpolation="nearest")
+    ax[0].set_title("tissue / WM / pia / WM border")
+    ax[1].imshow(phi, extent=ext, cmap="viridis", interpolation="nearest")
+    ax[1].set_title("Laplace depth")
+    v = c["Normalized depth from pia"].to_numpy(float)
+    m = np.isfinite(v)
+    ax[2].scatter(c["y"][m], c["x"][m], c=dep["depth_laplace"][m] - v[m], s=1, cmap="coolwarm", vmin=-0.3, vmax=0.3)
+    ax[2].invert_yaxis()
+    ax[2].set_title("Laplace minus SEA-AD (strip cells)")
+    for a in ax:
+        a.set_aspect("equal")
+    fig.tight_layout()
+    fig.savefig(path, dpi=80)
+    plt.close(fig)
+
+
+if __name__ == "__main__":
+    main()
