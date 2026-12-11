@@ -103,6 +103,15 @@ def density(ij, shape, sigma, weights=None):
     return ndimage.gaussian_filter(h, sigma)
 
 
+def otsu(v, bins=64):
+    h, e = np.histogram(v, bins=bins, range=(0, 1))
+    c = (e[:-1] + e[1:]) / 2
+    w0 = np.cumsum(h); w1 = w0[-1] - w0
+    m0 = np.cumsum(h * c) / np.maximum(w0, 1)
+    m1 = (np.sum(h * c) - np.cumsum(h * c)) / np.maximum(w1, 1)
+    return float(c[np.argmax(w0 * w1 * (m0 - m1) ** 2)])
+
+
 def largest(mask, min_frac=0.0):
     lab, n = ndimage.label(mask)
     if n == 0:
@@ -131,7 +140,15 @@ def boundaries(cells: pd.DataFrame, px: float, p: dict):
                     weights=(cells["Subclass"].to_numpy() == OLIGO).astype(float))
     allc = density(ij, shape, p["mix_sigma_um"] / px)
     frac = np.divide(oligo, allc, out=np.zeros_like(oligo), where=allc > 1e-9)
-    wm = tissue & (frac > p["wm_oligo_frac"])
+    # WM: few excitatory neurons and oligodendrocytes above a per-section
+    # (Otsu) threshold. A fixed 60% cut found only islands in some donors.
+    exd = density(ij, shape, p["mix_sigma_um"] / px,
+                  weights=(cells["Class"].to_numpy() == EXCIT).astype(float))
+    ex_frac = np.divide(exd, allc, out=np.zeros_like(exd), where=allc > 1e-9)
+    cand = tissue & (ex_frac < p["wm_ex_frac"])
+    thr = otsu(frac[cand]) if cand.sum() > 50 else p["wm_oligo_frac"]
+    thr = float(np.clip(thr, p["wm_thr_min"], p["wm_thr_max"]))
+    wm = cand & (frac > thr)
     wm = ndimage.binary_opening(wm, iterations=1)
     wm = largest(wm, min_frac=0.25) if wm.sum() * px * px >= p["wm_min_area_um2"] else np.zeros_like(wm)
     cortex = tissue & ~wm
@@ -155,7 +172,7 @@ def boundaries(cells: pd.DataFrame, px: float, p: dict):
         pia[tuple(e_ij[ok].T)] = True
         pia = ndimage.binary_dilation(pia) & t_edge
         pia = largest(pia, min_frac=0.15)
-    return dict(lo=lo, shape=shape, ij=ij, tissue=tissue, wm=wm, cortex=cortex,
+    return dict(lo=lo, shape=shape, ij=ij, tissue=tissue, wm=wm, cortex=cortex, wm_thr=thr,
                 pia=pia, wm_b=wm_b, px=px, dens_max=cell_area_density)
 
 
@@ -274,35 +291,86 @@ def section_depth(cells: pd.DataFrame, px: float, p: dict):
     out["thickness_um"] = (d_pia + d_wm)[i, j] if ratio is not None else np.nan
     out.loc[in_wm, "thickness_um"] = np.nan
     out["in_wm"] = in_wm
-    info = dict(px=px, tissue_mm2=g["tissue"].sum() * px * px / 1e6,
+    info = dict(px=px, wm_thr=g["wm_thr"], tissue_mm2=g["tissue"].sum() * px * px / 1e6,
                 wm_mm2=g["wm"].sum() * px * px / 1e6,
                 pia_mm=g["pia"].sum() * px / 1e3, wm_border_mm=g["wm_b"].sum() * px / 1e3,
                 frac_cells_with_laplace=float(np.isfinite(out["depth_laplace"]).mean()))
     return out, info, g, phi
 
 
-def agreement(cells: pd.DataFrame, dep: pd.DataFrame) -> dict:
-    ann = cells["Layer annotation"].isin(CORTEX_LAYERS).to_numpy() & \
-        np.isfinite(cells["Normalized depth from pia"].to_numpy(float))
+def iso_fit(x, y, bins=40):
+    """Monotone map from x to y, robust to skewed tails: median y in
+    quantile bins of x, then isotonic over the bin medians. Returns (xp, fp)
+    for np.interp."""
+    from scipy.optimize import isotonic_regression
+    q = np.unique(np.quantile(x, np.linspace(0, 1, bins + 1)))
+    k = np.clip(np.searchsorted(q, x, side="right") - 1, 0, len(q) - 2)
+    xs, ys, ws = [], [], []
+    for i in range(len(q) - 1):
+        m = k == i
+        if m.sum():
+            xs.append(np.median(x[m])); ys.append(np.median(y[m])); ws.append(m.sum())
+    xs, ys, ws = map(np.asarray, (xs, ys, ws))
+    o = np.argsort(xs)
+    return xs[o], isotonic_regression(ys[o], weights=ws[o]).x
+
+
+def agreement(cells: pd.DataFrame, dep: pd.DataFrame, seed: int = 0) -> dict:
+    """Agreement with SEA-AD's strip, raw and after calibrating on half of it.
+
+    The strip cells are split in two halves at random. Calibration (isotonic
+    for normalized depth, linear for µm) is fitted on one half and scored on
+    the other, so the calibrated numbers are out-of-sample. Adds the
+    calibrated columns to ``dep`` for every cell of the section.
+    """
+    truth_n = cells["Normalized depth from pia"].to_numpy(float)
+    truth_u = cells["Depth from pia"].to_numpy(float)
+    ann = cells["Layer annotation"].isin(CORTEX_LAYERS).to_numpy() & np.isfinite(truth_n)
+    rng = np.random.default_rng(seed)
+    train = ann & (rng.random(len(cells)) < 0.5)
+    test = ann & ~train
     res = {"n_annotated_cortex": int(ann.sum())}
-    truth = cells["Normalized depth from pia"].to_numpy(float)
+
+    def score(name, v, truth, mask):
+        ok = mask & np.isfinite(v)
+        if ok.sum() < 30:
+            return
+        e = v[ok] - truth[ok]
+        res[f"{name}_n"] = int(ok.sum())
+        res[f"{name}_spearman"] = float(spearmanr(v[ok], truth[ok])[0])
+        res[f"{name}_mae"] = float(np.median(np.abs(e)))
+        res[f"{name}_bias"] = float(np.median(e))
+
     for m in ("depth_laplace", "depth_laplace_phi", "depth_distance"):
         v = dep[m].to_numpy(float)
-        ok = ann & np.isfinite(v)
-        res[f"{m}_n"] = int(ok.sum())
+        score(m, v, truth_n, test)
+        ok = train & np.isfinite(v)
         if ok.sum() >= 30:
-            res[f"{m}_spearman"] = float(spearmanr(v[ok], truth[ok])[0])
-            res[f"{m}_mae"] = float(np.median(np.abs(v[ok] - truth[ok])))
-    t_um = cells["Depth from pia"].to_numpy(float)
+            cal = np.interp(v, *iso_fit(v[ok], truth_n[ok]))
+            cal[~np.isfinite(v)] = np.nan
+            dep[m + "_cal"] = cal
+            score(m + "_cal", cal, truth_n, test)
     for m in ("depth_um", "depth_laplace_um"):
         v = dep[m].to_numpy(float)
-        ok = ann & np.isfinite(v)
+        score(m, v, truth_u, test)
+        ok = train & np.isfinite(v)
         if ok.sum() >= 30:
-            res[f"{m}_mae"] = float(np.median(np.abs(v[ok] - t_um[ok])))
+            # monotone map fitted on the training half (a straight line was a
+            # poor model: the relation bends where the strip is oblique)
+            cal = np.interp(v, *iso_fit(v[ok], truth_u[ok]))
+            cal[~np.isfinite(v)] = np.nan
+            dep[m + "_cal"] = cal
+            score(m + "_cal", cal, truth_u, test)
+    # SEA-AD measures depth along a straight strip; their implied thickness
+    t = ann & (truth_n > 0.2)
+    if t.sum() >= 30:
+        res["seaad_thickness_um"] = float(np.median(truth_u[t] / truth_n[t]))
+        res["our_thickness_um"] = float(np.nanmedian(dep["thickness_laplace_um"].to_numpy(float)[t]))
     return res
 
 
-DEFAULTS = dict(sigma_um=40, tissue_frac=0.08, mix_sigma_um=100, wm_oligo_frac=0.6,
+DEFAULTS = dict(sigma_um=40, tissue_frac=0.08, mix_sigma_um=100, wm_oligo_frac=0.5,
+                wm_ex_frac=0.05, wm_thr_min=0.3, wm_thr_max=0.7,
                 wm_min_area_um2=0.2e6, pia_wm_gap_um=300, pia_l1_min_um=60,
                 pia_upper_radius_um=400, pia_upper_frac=0.5)
 
