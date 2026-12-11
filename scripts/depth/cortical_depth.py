@@ -256,13 +256,14 @@ def main():
     ap.add_argument("--merfish", type=Path, default=MERFISH)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--sections", nargs="*")
+    ap.add_argument("--every", type=int, default=1, help="take every n-th section (pilot)")
     ap.add_argument("--px", type=float, default=25.0)
     ap.add_argument("--plots", action="store_true", help="save a PNG per section")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
     cells = load_cells(args.merfish)
-    secs = args.sections or sorted(cells["Section"].unique())
+    secs = args.sections or sorted(cells["Section"].unique())[::args.every]
     rows, parts = [], []
     for s in secs:
         t0 = time.time()
@@ -279,7 +280,7 @@ def main():
             plot_section(c, dep, g, phi, args.out / "plots" / f"{s}.png")
     pd.DataFrame(rows).to_csv(args.out / "sections.csv", index=False)
     allc = pd.concat(parts)
-    allc = allc.join(cells[["Donor ID", "Subclass", "Layer annotation", "Depth from pia",
+    allc = allc.join(cells[["x", "y", "Donor ID", "Subclass", "Layer annotation", "Depth from pia",
                             "Normalized depth from pia", "Continuous Pseudo-progression Score"]])
     allc.index.name = "merfish_cell"
     allc.to_csv(args.out / "cells.csv.gz")
