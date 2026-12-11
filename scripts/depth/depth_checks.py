@@ -100,21 +100,30 @@ def main():
         per.reindex(columns=[c for c in ORDER if c in per.columns]).round(3).to_csv(a.out / f"check2_{name}_subclass_medians.csv")
     S["check2"] = res2
 
-    # check 3: hold-out error with computed depth for all held-out cells
+    # check 3: hold-out error with computed depth for every held-out cell.
+    # The validation files keep the true cell and the mapped (x, y); when the
+    # right section was picked, the mapped depth is that of the nearest MERFISH
+    # cell to (x, y) in that section.
     if a.validation and a.validation.exists():
-        files = sorted(a.validation.glob("*_cells.csv"))
-        v = pd.concat([pd.read_csv(f, low_memory=False) for f in files], ignore_index=True)
-        S["check3_columns"] = v.columns.tolist()
-        true_col = next((c for c in ("cell", "merfish_cell", "Unnamed: 0", "cell_id") if c in v.columns), None)
-        if true_col and "matched_merfish_cell" in v.columns:
-            v[true_col] = v[true_col].astype(str)
-            v["matched_merfish_cell"] = v["matched_merfish_cell"].astype(str)
-            d = cells["depth_laplace"]
-            v["true_d"] = v[true_col].map(d)
-            v["pred_d"] = v["matched_merfish_cell"].map(d)
-            v["err"] = (v["pred_d"] - v["true_d"]).abs()
-            S["check3"] = v.groupby("method")["err"].agg(["count", "median"]).round(4).to_dict() if "method" in v else \
-                dict(n=int(v["err"].notna().sum()), median=float(v["err"].median()))
+        from scipy.spatial import cKDTree
+        v = pd.concat([pd.read_csv(f, low_memory=False) for f in sorted(a.validation.glob("*_cells.csv"))],
+                      ignore_index=True)
+        v["merfish_cell"] = v["merfish_cell"].astype(str)
+        v["true_d"] = v["merfish_cell"].map(cells["depth_laplace"])
+        v["pred_d"] = np.nan
+        ok = v["section_correct"].astype(bool) & v["true_d"].notna()
+        for sec, idx in v[ok].groupby("true_section").groups.items():
+            c = cells[cells["section"] == sec]
+            if c.empty:
+                continue
+            _, j = cKDTree(c[["x", "y"]].to_numpy()).query(v.loc[idx, ["mapped_x", "mapped_y"]].to_numpy())
+            v.loc[idx, "pred_d"] = c["depth_laplace"].to_numpy()[j]
+        v["err"] = (v["pred_d"] - v["true_d"]).abs()
+        g = v.dropna(subset=["err"]).groupby(["scope", "method"])["err"]
+        t3 = pd.DataFrame({"n": g.size(), "median_abs_err": g.median().round(4)})
+        t3.to_csv(a.out / "check3_holdout.csv")
+        S["check3"] = {f"{k[0]}/{k[1]}": r.to_dict() for k, r in t3.iterrows()}
+        S["check3_section_correct"] = v.groupby(["scope", "method"])["section_correct"].mean().round(3).to_dict()
 
     # check 4: AD progression
     don = cells[~cells["in_wm"].astype(bool)].groupby("Donor ID").agg(
