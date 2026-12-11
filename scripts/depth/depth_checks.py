@@ -26,7 +26,7 @@ import pandas as pd
 from scipy.stats import spearmanr
 
 ORDER = ["L2/3 IT", "L4 IT", "L5 IT", "L6 IT", "L6b"]
-METHODS = ["depth_laplace", "depth_distance"]
+METHODS = ["depth_laplace", "depth_laplace_phi", "depth_distance"]
 
 
 def order_ok(med: pd.Series) -> bool | float:
@@ -76,7 +76,7 @@ def main():
     # nuclei: hand-over through matched_merfish_cell
     maps = pd.read_csv(a.maps, low_memory=False)
     maps["matched_merfish_cell"] = maps["matched_merfish_cell"].astype(str)
-    nuc = maps.join(cells[METHODS + ["depth_um", "thickness_um", "in_wm"]], on="matched_merfish_cell")
+    nuc = maps.join(cells[METHODS + ["depth_um", "depth_laplace_um", "thickness_um", "thickness_laplace_um", "in_wm"]], on="matched_merfish_cell")
     S["coverage"] = dict(nuclei=len(nuc),
                          before_seaad=float(nuc["mapped_normalized_depth_from_pia"].notna().mean()),
                          after_laplace=float(nuc["depth_laplace"].notna().mean()),
@@ -87,7 +87,7 @@ def main():
         n=int(both.sum()),
         spearman=float(spearmanr(nuc.loc[both, "depth_laplace"], nuc.loc[both, "mapped_normalized_depth_from_pia"])[0]))
     nuc[["nucleus_id", "Donor ID", "Subclass", "matched_merfish_cell", "mapped_section"] + METHODS +
-        ["depth_um", "thickness_um", "in_wm", "Continuous Pseudo-progression Score"]].to_csv(
+        ["depth_um", "depth_laplace_um", "thickness_laplace_um", "in_wm", "Continuous Pseudo-progression Score"]].to_csv(
         a.out / "nuclei_depth.csv.gz", index=False)
 
     # check 2: layer order of excitatory subclasses per donor
@@ -127,7 +127,7 @@ def main():
 
     # check 4: AD progression
     don = cells[~cells["in_wm"].astype(bool)].groupby("Donor ID").agg(
-        thickness_um=("thickness_um", "median"), cps=("Continuous Pseudo-progression Score", "first"))
+        thickness_um=("thickness_laplace_um", "median"), cps=("Continuous Pseudo-progression Score", "first"))
     agree = cells[ann].assign(err=lambda x: (x["depth_laplace"] - x["Normalized depth from pia"]).abs()) \
         .groupby("Donor ID")["err"].median()
     don["strip_abs_err"] = agree
