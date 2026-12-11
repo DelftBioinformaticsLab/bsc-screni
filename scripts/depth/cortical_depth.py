@@ -195,6 +195,57 @@ def laplace(g):
     return phi
 
 
+def streamline_depth(phi, px, step=0.5, max_steps=800):
+    """Jones et al. (2000): follow the gradient of phi from each pixel to pia
+    (downhill) and to the WM border (uphill); normalized depth = L_pia /
+    (L_pia + L_wm) and thickness = L_pia + L_wm (µm). Returns three arrays."""
+    dom = np.isfinite(phi)
+    f = np.where(dom, phi, 0.0)
+    gi, gj = np.gradient(f)
+    # one-sided at the domain edge: zero the gradient that points outside
+    gi[~dom] = 0; gj[~dom] = 0
+    pts = np.argwhere(dom).astype(float)
+    H, W = phi.shape
+
+    def sample(a, p):
+        i = np.clip(np.round(p[:, 0]).astype(int), 0, H - 1)
+        j = np.clip(np.round(p[:, 1]).astype(int), 0, W - 1)
+        return a[i, j], i, j
+
+    def trace(sign, target):
+        p = pts.copy()
+        length = np.zeros(len(p))
+        alive = np.ones(len(p), bool)
+        for _ in range(max_steps):
+            if not alive.any():
+                break
+            q = p[alive]
+            vi, _, _ = sample(gi, q)
+            vj, _, _ = sample(gj, q)
+            n = np.hypot(vi, vj)
+            stuck = n < 1e-12
+            d = np.stack([vi, vj], 1) / np.where(n, n, 1)[:, None] * sign
+            q2 = q + step * d
+            v2, i2, j2 = sample(f, q2)
+            inside = dom[i2, j2]
+            done = stuck | ~inside | ((v2 <= 1e-3) if target == 0 else (v2 >= 1 - 1e-3))
+            q2[~inside] = q[~inside]
+            p[alive] = q2
+            length[np.flatnonzero(alive)] += np.where(inside & ~stuck, step, 0.0)
+            alive[np.flatnonzero(alive)[done]] = False
+        return length * px
+
+    L0 = trace(-1.0, 0)
+    L1 = trace(+1.0, 1)
+    norm = np.full(phi.shape, np.nan); thick = np.full(phi.shape, np.nan); lp = np.full(phi.shape, np.nan)
+    idx = tuple(np.argwhere(dom).T)
+    tot = L0 + L1
+    norm[idx] = np.divide(L0, tot, out=np.full_like(L0, np.nan), where=tot > 0)
+    thick[idx] = tot
+    lp[idx] = L0
+    return norm, thick, lp
+
+
 def distance_ratio(g):
     px = g["px"]
     d_pia = ndimage.distance_transform_edt(~g["pia"]) * px if g["pia"].any() else None
@@ -209,11 +260,15 @@ def distance_ratio(g):
 def section_depth(cells: pd.DataFrame, px: float, p: dict):
     g = boundaries(cells, px, p)
     phi = laplace(g)
+    s_norm, s_thick, s_len = streamline_depth(phi, px)
     d_pia, d_wm, ratio = distance_ratio(g)
     i, j = g["ij"][:, 0], g["ij"][:, 1]
     in_wm = g["wm"][i, j]
     out = pd.DataFrame(index=cells.index)
-    out["depth_laplace"] = np.where(in_wm, 1.0, phi[i, j])
+    out["depth_laplace"] = np.where(in_wm, 1.0, s_norm[i, j])
+    out["depth_laplace_phi"] = np.where(in_wm, 1.0, phi[i, j])
+    out["depth_laplace_um"] = np.where(in_wm, np.nan, s_len[i, j])
+    out["thickness_laplace_um"] = np.where(in_wm, np.nan, s_thick[i, j])
     out["depth_distance"] = np.where(in_wm, 1.0, ratio[i, j]) if ratio is not None else np.nan
     out["depth_um"] = d_pia[i, j] if d_pia is not None else np.nan
     out["thickness_um"] = (d_pia + d_wm)[i, j] if ratio is not None else np.nan
@@ -231,7 +286,7 @@ def agreement(cells: pd.DataFrame, dep: pd.DataFrame) -> dict:
         np.isfinite(cells["Normalized depth from pia"].to_numpy(float))
     res = {"n_annotated_cortex": int(ann.sum())}
     truth = cells["Normalized depth from pia"].to_numpy(float)
-    for m in ("depth_laplace", "depth_distance"):
+    for m in ("depth_laplace", "depth_laplace_phi", "depth_distance"):
         v = dep[m].to_numpy(float)
         ok = ann & np.isfinite(v)
         res[f"{m}_n"] = int(ok.sum())
@@ -239,10 +294,11 @@ def agreement(cells: pd.DataFrame, dep: pd.DataFrame) -> dict:
             res[f"{m}_spearman"] = float(spearmanr(v[ok], truth[ok])[0])
             res[f"{m}_mae"] = float(np.median(np.abs(v[ok] - truth[ok])))
     t_um = cells["Depth from pia"].to_numpy(float)
-    v = dep["depth_um"].to_numpy(float)
-    ok = ann & np.isfinite(v)
-    if ok.sum() >= 30:
-        res["depth_um_mae"] = float(np.median(np.abs(v[ok] - t_um[ok])))
+    for m in ("depth_um", "depth_laplace_um"):
+        v = dep[m].to_numpy(float)
+        ok = ann & np.isfinite(v)
+        if ok.sum() >= 30:
+            res[f"{m}_mae"] = float(np.median(np.abs(v[ok] - t_um[ok])))
     return res
 
 
