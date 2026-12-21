@@ -4,8 +4,12 @@ Mapping is subclass-matched: the nuclei of each subclass are mapped onto the
 MERFISH cells of the same subclass, across all of the donor's sections at
 once. The argmax MERFISH cell gives each nucleus its section and (x, y).
 
-Writes <out>/<method>/<donor>.csv (one row per nucleus) and
-<out>/<method>/<donor>_runs.csv (one row per subclass: sizes, runtime).
+Writes <out>/<method>/<donor>.csv (one row per nucleus, with confidence
+columns p_top1, n_eff, section_share) and <out>/<method>/<donor>_runs.csv
+(one row per subclass: sizes, runtime). With --topk K it also writes
+<out>/<method>/<donor>_topk.npz: per nucleus the K most likely MERFISH cells
+and their probabilities, for an expected depth with a spread
+(scripts/cell2map/expected_depth.py).
 
 Usage:
     python scripts/cell2map/map_donor.py --donor H20.33.025 --max-nuclei 300
@@ -51,6 +55,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--epochs-cell2map", type=int, default=1500)
     p.add_argument("--epochs-tangram", type=int, default=1000)
     p.add_argument("--k-sp", type=int, default=7, help="kNN for the MERFISH spatial graph")
+    p.add_argument("--topk", type=int, default=0,
+                   help="Also save the K most likely MERFISH cells per nucleus (0 = off)")
     return p.parse_args()
 
 
@@ -70,7 +76,7 @@ def main() -> None:
 
     for method in args.methods:
         (args.out / method).mkdir(parents=True, exist_ok=True)
-        rows, runs = [], []
+        rows, runs, tk_nuc, tk_cell, tk_p = [], [], [], [], []
         for sub in subclasses:
             r = rna[rna.obs[d.SUBCLASS] == sub]
             m = mer[mer.obs[d.SUBCLASS] == sub]
@@ -86,6 +92,16 @@ def main() -> None:
             M, secs = mp.run_method(method, r, m, k_sp=args.k_sp, epochs=args.epochs_cell2map,
                                     epochs_tangram=args.epochs_tangram, seed=args.seed, device=device)
             out = mp.readout(M, r, m, d.MERFISH_CARRY)
+            if args.topk:
+                idx, p = mp.topk(M, args.topk)
+                tk_nuc.append(r.obs_names.to_numpy().astype(str))
+                cells = m.obs_names.to_numpy().astype(str)[idx]
+                if idx.shape[1] < args.topk:  # subclass with fewer MERFISH cells than K
+                    pad = args.topk - idx.shape[1]
+                    cells = np.pad(cells, ((0, 0), (0, pad)), constant_values="")
+                    p = np.pad(p, ((0, 0), (0, pad)))
+                tk_cell.append(cells)
+                tk_p.append(p)
             for col in RNA_CARRY:
                 if col in r.obs:
                     out[col] = r.obs[col].to_numpy()
@@ -100,6 +116,10 @@ def main() -> None:
         res.index.name = "nucleus_id"
         res.to_csv(args.out / method / f"{donor}.csv")
         pd.DataFrame(runs).to_csv(args.out / method / f"{donor}_runs.csv", index=False)
+        if args.topk:
+            np.savez_compressed(args.out / method / f"{donor}_topk.npz",
+                                nucleus_id=np.concatenate(tk_nuc),
+                                cell=np.concatenate(tk_cell), p=np.concatenate(tk_p))
         logger.info("%s: wrote %d nuclei for %s", method, len(res), donor)
 
 

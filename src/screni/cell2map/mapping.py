@@ -258,6 +258,45 @@ def pick_cells(M: np.ndarray, sections: np.ndarray | None = None) -> np.ndarray:
     return idx
 
 
+def topk(M: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
+    """The k most likely MERFISH cells per nucleus and their probabilities.
+
+    Rows of M are normalised to sum to one first (Cell2Map's rows are close to
+    that already), so the k probabilities are shares of the nucleus's whole
+    mapping mass; their sum says how much of it the top k cover.
+    Returns (idx, p), both (n_nuclei, k), sorted by decreasing probability.
+    """
+    M = np.clip(np.asarray(M, dtype=np.float64), 0, None)
+    P = M / (M.sum(axis=1, keepdims=True) + 1e-300)
+    k = min(k, P.shape[1])
+    idx = np.argpartition(-P, k - 1, axis=1)[:, :k]
+    p = np.take_along_axis(P, idx, axis=1)
+    order = np.argsort(-p, axis=1)
+    return np.take_along_axis(idx, order, axis=1), np.take_along_axis(p, order, axis=1).astype(np.float32)
+
+
+def confidence(M: np.ndarray, idx: np.ndarray, sections: np.ndarray) -> pd.DataFrame:
+    """How sure the mapping is about each nucleus.
+
+    p_top1: share of the row mass on the chosen cell.
+    n_eff: effective number of candidate cells, 1 / sum(p^2) (1 = certain;
+        equal to the number of cells when the row is flat).
+    section_share: share of the row mass in the chosen cell's section.
+    """
+    M = np.clip(np.asarray(M, dtype=np.float64), 0, None)
+    P = M / (M.sum(axis=1, keepdims=True) + 1e-300)
+    rows = np.arange(len(idx))
+    chosen = sections[idx]
+    share = np.zeros(len(idx))
+    for s in np.unique(sections):
+        cols = sections == s
+        r = chosen == s
+        if r.any():
+            share[r] = P[np.ix_(r, cols)].sum(axis=1)
+    return pd.DataFrame({"p_top1": P[rows, idx], "n_eff": 1.0 / (P ** 2).sum(axis=1),
+                         "section_share": share})
+
+
 def readout(M: np.ndarray, sc_a: ad.AnnData, sp_a: ad.AnnData,
             carry: list[str], section_by: str = "argmax",
             section_col: str = "Section") -> pd.DataFrame:
@@ -275,6 +314,9 @@ def readout(M: np.ndarray, sc_a: ad.AnnData, sp_a: ad.AnnData,
         "prob_max": M[np.arange(len(idx)), idx],
         "matched_merfish_cell": sp_a.obs_names[idx].to_numpy(),
     }, index=sc_a.obs_names)
+    conf = confidence(M, idx, sp_a.obs[section_col].to_numpy())
+    for c in conf.columns:
+        out[c] = conf[c].to_numpy()
     for col in carry:
         if col in sp_a.obs:
             out["mapped_" + col.lower().replace(" ", "_")] = sp_a.obs[col].to_numpy()[idx]

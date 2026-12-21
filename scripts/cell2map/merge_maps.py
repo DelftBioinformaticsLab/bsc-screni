@@ -20,7 +20,7 @@ def main() -> None:
     p.add_argument("--methods", nargs="+", default=["cell2map"])
     args = p.parse_args()
     for method in args.methods:
-        files = sorted(f for f in (args.maps / method).glob("*.csv") if not f.stem.endswith("_runs"))
+        files = sorted(f for f in (args.maps / method).glob("*.csv") if not f.stem.endswith(("_runs", "_topk")))
         df = pd.concat([pd.read_csv(f, index_col=0) for f in files])
         df.to_csv(args.maps / f"{method}_all_donors.csv")
         per = df.groupby("Donor ID").agg(nuclei=("x", "size"), sections=("mapped_section", "nunique"))
