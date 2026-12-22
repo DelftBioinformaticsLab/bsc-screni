@@ -29,16 +29,16 @@ LAYERS = ["L1", "L2/3", "L4", "L5", "L6"]
 
 
 def layer_bands(cells: pd.DataFrame, col: str) -> list[tuple[str, float, float]]:
-    """(layer, top, bottom) in normalised depth from the annotated strip cells."""
+    """(layer, top, bottom) in normalised depth from the annotated strip cells.
+
+    Each edge is the midpoint between the medians of the two adjacent layers.
+    (Quantile-based edges were pulled deep by the long tail of L1 cells.)
+    """
     lay = cells[cells["Layer annotation"].isin(LAYERS) & cells[col].between(0, 1)]
-    med = lay.groupby("Layer annotation")[col].median().reindex(LAYERS)
-    q_lo = lay.groupby("Layer annotation")[col].quantile(0.1).reindex(LAYERS)
-    q_hi = lay.groupby("Layer annotation")[col].quantile(0.9).reindex(LAYERS)
-    edges = [0.0]
-    for a, b in zip(LAYERS[:-1], LAYERS[1:]):
-        edges.append(float(np.clip((q_hi[a] + q_lo[b]) / 2, edges[-1], 1)))
-    edges.append(1.0)
-    return [(l, edges[i], edges[i + 1]) for i, l in enumerate(LAYERS) if np.isfinite(med[l])]
+    med = lay.groupby("Layer annotation")[col].median().reindex(LAYERS).dropna()
+    names = list(med.index)
+    edges = [0.0] + [float((med[a] + med[b]) / 2) for a, b in zip(names[:-1], names[1:])] + [1.0]
+    return [(l, edges[i], edges[i + 1]) for i, l in enumerate(names)]
 
 
 def summarise(v: pd.Series) -> dict:
