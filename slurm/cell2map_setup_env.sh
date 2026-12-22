@@ -1,9 +1,9 @@
 #!/bin/bash
 #SBATCH --job-name=c2m-setup
-#SBATCH --output=slurm/out/%j_cell2map_setup.out
-#SBATCH --error=slurm/out/%j_cell2map_setup.out
-#SBATCH --partition=general
-#SBATCH --qos=short
+#SBATCH --output=output/cell2map/logs/%x_%j.out
+#SBATCH --account=daic-eemcs-insy-prb
+#SBATCH --partition=daic-eemcs-insy-prb,all
+#SBATCH --qos=normal
 #SBATCH --time=02:00:00
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=16G
@@ -14,15 +14,18 @@
 # Run once (and again after pixi.toml changes): sbatch slurm/cell2map_setup_env.sh
 REPO="${REPO:-$SLURM_SUBMIT_DIR}"
 SIF="${SIF:-/tudelft.net/staff-umbrella/ScReNI/bsc-screni/container_0-1-3.sif}"
-PIXI="${PIXI:-$HOME/.pixi/bin/pixi}"
+PIXI_ROOT="${PIXI_ROOT:-$HOME/linuxhome/.pixi}"
+PIXI="${PIXI:-$PIXI_ROOT/bin/pixi}"
+export PIXI_CACHE_DIR="${PIXI_CACHE_DIR:-$PIXI_ROOT/cache}"
 cd "$REPO" || exit 1
 git submodule update --init external/Cell2Map
 # The umbrella share refuses pixi's file copies ("Operation not permitted"), so
-# the environment lives next to the package cache in $HOME (~8 GB).
-mkdir -p .pixi "$HOME/.pixi/envs-detached"
-[ -f .pixi/config.toml ] || printf 'detached-environments = "%s"\n' "$HOME/.pixi/envs-detached" > .pixi/config.toml
-CONDA_OVERRIDE_CUDA=12 apptainer exec --bind /tudelft.net:/tudelft.net "$SIF" \
-  "$PIXI" install -e cell2map --manifest-path "$REPO/pixi.toml" || exit 1
+# the environment lives next to the package cache in ~/linuxhome (~8 GB; the
+# new DAIC's $HOME is 5 MB).
+mkdir -p .pixi "$PIXI_ROOT/envs-detached" "$PIXI_CACHE_DIR"
+printf 'detached-environments = "%s"\n' "$PIXI_ROOT/envs-detached" > .pixi/config.toml
+CONDA_OVERRIDE_CUDA=12 apptainer exec --bind /tudelft.net:/tudelft.net --env PIXI_CACHE_DIR="$PIXI_CACHE_DIR" "$SIF" \
+  "$PIXI" install -e cell2map --manifest-path "$REPO/pixi.toml" --frozen || exit 1
 source slurm/cell2map_env.sh
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
 c2m python scripts/cell2map/check_env.py
