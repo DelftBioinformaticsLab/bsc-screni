@@ -18,7 +18,7 @@
 # Pilot first:                sbatch --array=0 slurm/cell2map_06_topk_array.sh --max-nuclei 300
 source slurm/cell2map_env.sh
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
-c2m python -u -c "import torch; x=torch.ones(64,64,device='cuda'); print('torch', torch.__version__, 'cuda ok', float((x@x).sum()))" || exit 1
+c2m python -u scripts/cell2map/check_env.py || exit 1  # pixi run drops quotes, so no inline -c code
 c2m python -u scripts/cell2map/map_donor.py --donor-index "$SLURM_ARRAY_TASK_ID" \
   --methods cell2map --topk "${TOPK:-50}" --out "${C2M_OUT:-output/cell2map/maps_topk}" "$@"
 echo "done $(date)"
