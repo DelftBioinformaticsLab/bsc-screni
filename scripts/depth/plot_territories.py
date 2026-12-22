@@ -41,10 +41,10 @@ def depth_field(c: pd.DataFrame, g: dict, sigma_um: float = 75.0) -> np.ndarray:
     px, lo, shape = g["px"], g["lo"], g["shape"]
     ii, jj = np.nonzero(g["tissue"])
     pts = np.c_[lo[0] + (ii + 0.5) * px, lo[1] + (jj + 0.5) * px]
-    ok = c["depth_laplace"].notna().to_numpy()
+    ok = c["depth_norm"].notna().to_numpy()
     _, k = cKDTree(c.loc[ok, ["x", "y"]].to_numpy()).query(pts)
     raw = np.zeros(shape)
-    raw[ii, jj] = c["depth_laplace"].to_numpy()[ok][k]
+    raw[ii, jj] = c["depth_norm"].to_numpy()[ok][k]
     w = g["tissue"].astype(float)
     sm = ndimage.gaussian_filter(raw * w, sigma_um / px) / np.maximum(ndimage.gaussian_filter(w, sigma_um / px), 1e-9)
     sm[g["wm"]] = 1.0
@@ -113,9 +113,9 @@ def main() -> None:
     a = ap.parse_args()
 
     dep = pd.read_csv(a.depth / "cells.csv.gz", index_col=0, low_memory=False,
-                      usecols=["merfish_cell", "depth_laplace", "Layer annotation", "Subclass"])
+                      usecols=["merfish_cell", "depth_norm", "Layer annotation", "Subclass"])
     dep.index = dep.index.astype(str)
-    bands = layer_bands(dep, "depth_laplace")
+    bands = layer_bands(dep, "depth_norm")
     labels = [b[0] for b in bands]
     edges = [bands[0][1]] + [b[2] for b in bands]
 
@@ -124,7 +124,7 @@ def main() -> None:
                       for f in files], ignore_index=True)
     cells = cd.load_cells(a.merfish)
     cells.index = cells.index.astype(str)
-    cells = cells.join(dep[["depth_laplace"]])  # Subclass comes from the MERFISH obs
+    cells = cells.join(dep[["depth_norm"]])  # Subclass comes from the MERFISH obs
     secs = a.sections or sorted(set(maps["mapped_section"].astype(str)))
     done, no_depth = 0, 0
     for s in secs:
@@ -132,7 +132,7 @@ def main() -> None:
         nuc = maps[maps["mapped_section"].astype(str) == s]
         if c.empty or nuc.empty:
             continue
-        if c["depth_laplace"].notna().sum() < 10:  # no pia or WM found: no depth, no territories
+        if c["depth_norm"].notna().sum() < 10:  # no pia or WM found: no depth, no territories
             no_depth += 1
             continue
         g = cd.boundaries(c, a.px, cd.DEFAULTS)

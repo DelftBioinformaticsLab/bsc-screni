@@ -145,7 +145,11 @@ def boundaries(cells: pd.DataFrame, px: float, p: dict):
     exd = density(ij, shape, p["mix_sigma_um"] / px,
                   weights=(cells["Class"].to_numpy() == EXCIT).astype(float))
     ex_frac = np.divide(exd, allc, out=np.zeros_like(exd), where=allc > 1e-9)
-    cand = tissue & (ex_frac < p["wm_ex_frac"])
+    # Low excitatory share OR low excitatory density: in sparse white matter a
+    # few scattered L6 cells push the share over the cut while the density
+    # stays far below the cortex (v2 found only WM islands in such sections).
+    ex_rel = exd / max(np.percentile(exd[tissue], 90), 1e-9) if tissue.any() else np.zeros_like(exd)
+    cand = tissue & ((ex_frac < p["wm_ex_frac"]) | (ex_rel < p["wm_ex_dens_rel"]))
     thr = otsu(frac[cand]) if cand.sum() > 50 else p["wm_oligo_frac"]
     thr = float(np.clip(thr, p["wm_thr_min"], p["wm_thr_max"]))
     wm = cand & (frac > thr)
@@ -370,7 +374,7 @@ def agreement(cells: pd.DataFrame, dep: pd.DataFrame, seed: int = 0) -> dict:
 
 
 DEFAULTS = dict(sigma_um=40, tissue_frac=0.08, mix_sigma_um=100, wm_oligo_frac=0.5,
-                wm_ex_frac=0.05, wm_thr_min=0.3, wm_thr_max=0.7,
+                wm_ex_frac=0.05, wm_ex_dens_rel=0.1, wm_thr_min=0.3, wm_thr_max=0.7,
                 wm_min_area_um2=0.2e6, pia_wm_gap_um=300, pia_l1_min_um=60,
                 pia_upper_radius_um=400, pia_upper_frac=0.5)
 
@@ -402,13 +406,33 @@ def main():
         log.info("%s: %s", s, {k: (round(v, 3) if isinstance(v, float) else v) for k, v in info.items()})
         if args.plots:
             plot_section(c, dep, g, phi, args.out / "plots" / f"{s}.png")
-    pd.DataFrame(rows).to_csv(args.out / "sections.csv", index=False)
     allc = pd.concat(parts)
     allc = allc.join(cells[["x", "y", "Donor ID", "Subclass", "Layer annotation", "Depth from pia",
                             "Normalized depth from pia", "Continuous Pseudo-progression Score"]])
+    secdf = pd.DataFrame(rows)
+    allc = add_depth_norm(allc, secdf)
+    secdf["depth_source"] = secdf["section"].map(allc.groupby("section")["depth_source"].agg(
+        lambda v: v.mode().iat[0] if v.notna().any() else "none"))
+    secdf.to_csv(args.out / "sections.csv", index=False)
     allc.index.name = "merfish_cell"
     allc.to_csv(args.out / "cells.csv.gz")
     log.info("wrote %d cells, %d sections to %s", len(allc), len(rows), args.out)
+
+
+def add_depth_norm(allc: pd.DataFrame, secs: pd.DataFrame) -> pd.DataFrame:
+    """depth_norm: the Laplace depth where a white-matter border was found;
+    otherwise (no WM in the section) distance from pia divided by the donor's
+    median cortical thickness from its other sections (pooled median if none).
+    depth_source says which: laplace, pia_only or none."""
+    th = secs.groupby("donor")["our_thickness_um"].median()
+    pooled = float(secs["our_thickness_um"].median())
+    thick = allc["Donor ID"].map(th).fillna(pooled)
+    lap = allc["depth_laplace"]
+    pia_only = (lap.isna() & allc["depth_um"].notna()).to_numpy()
+    allc["depth_norm"] = lap
+    allc.loc[pia_only, "depth_norm"] = (allc.loc[pia_only, "depth_um"] / thick[pia_only]).clip(0, 1)
+    allc["depth_source"] = np.where(lap.notna(), "laplace", np.where(pia_only, "pia_only", "none"))
+    return allc
 
 
 def plot_section(c, dep, g, phi, path):

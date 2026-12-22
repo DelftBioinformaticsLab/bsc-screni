@@ -66,13 +66,13 @@ def plot(sec: str, c: pd.DataFrame, g: dict, nuc: pd.DataFrame, path: Path) -> N
     ax[0].legend(loc="lower left", fontsize=8, markerscale=3)
     ax[0].set_title(f"{len(counts)} MERFISH cells receive {int(counts.sum())} nuclei")
 
-    sc1 = ax[1].scatter(nuc["y"], nuc["x"], s=size, c=nuc["depth_laplace"], cmap="viridis",
+    sc1 = ax[1].scatter(nuc["y"], nuc["x"], s=size, c=nuc["depth_norm"], cmap="viridis",
                         vmin=0, vmax=1, lw=0)
     fig.colorbar(sc1, ax=ax[1], shrink=0.6, label="depth taken over (0 pia, 1 WM)")
     ax[1].set_title("depth per nucleus (argmax cell)")
 
-    if "depth_laplace_sd" in nuc and nuc["depth_laplace_sd"].notna().any():
-        v, lab, vmax, cmap = nuc["depth_laplace_sd"], "spread of expected depth (SD)", 0.2, "magma_r"
+    if "depth_norm_sd" in nuc and nuc["depth_norm_sd"].notna().any():
+        v, lab, vmax, cmap = nuc["depth_norm_sd"], "spread of expected depth (SD)", 0.2, "magma_r"
     else:
         v, lab, vmax, cmap = nuc["p_top1"], "p_top1 (share on chosen cell)", None, "magma"
     sc2 = ax[2].scatter(nuc["y"], nuc["x"], s=size, c=v, cmap=cmap, vmin=0, vmax=vmax, lw=0)
@@ -100,12 +100,12 @@ def main() -> None:
     maps = pd.concat([pd.read_csv(f, low_memory=False) for f in files], ignore_index=True)
     maps["matched_merfish_cell"] = maps["matched_merfish_cell"].astype(str)
     dep = pd.read_csv(a.depth / "cells.csv.gz", index_col=0, low_memory=False,
-                      usecols=["merfish_cell", "depth_laplace"])
+                      usecols=["merfish_cell", "depth_norm"])
     dep.index = dep.index.astype(str)
     maps = maps.join(dep, on="matched_merfish_cell")
     if a.expected:
         ex = pd.read_csv(a.expected / "nuclei_expected_depth.csv.gz",
-                         usecols=["nucleus_id", "depth_laplace_sd"])
+                         usecols=["nucleus_id", "depth_norm_sd"])
         maps = maps.merge(ex, on="nucleus_id", how="left")
 
     cells = cd.load_cells(a.merfish)

@@ -54,7 +54,7 @@ def main() -> None:
     ap.add_argument("--depth", type=Path, required=True)
     ap.add_argument("--expected", type=Path)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--col", default="depth_laplace")
+    ap.add_argument("--col", default="depth_norm")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
 
