@@ -16,7 +16,7 @@ REPO="${REPO:-$SLURM_SUBMIT_DIR}"
 SIF="${SIF:-/tudelft.net/staff-umbrella/ScReNI/bsc-screni/container_0-1-3.sif}"
 PIXI_ROOT="${PIXI_ROOT:-$HOME/linuxhome/.pixi}"
 PIXI="${PIXI:-$PIXI_ROOT/bin/pixi}"
-export PIXI_CACHE_DIR="${PIXI_CACHE_DIR:-$PIXI_ROOT/cache}"
+export PIXI_CACHE_DIR="${PIXI_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/linuxhome/.cache}/rattler}"  # .daicrc layout
 cd "$REPO" || exit 1
 git submodule update --init external/Cell2Map
 # The umbrella share refuses pixi's file copies ("Operation not permitted"), so
