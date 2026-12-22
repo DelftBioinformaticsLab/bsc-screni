@@ -46,7 +46,7 @@ def main() -> None:
     a.add_argument("--maps", type=Path, required=True, help="Folder with <donor>_topk.npz")
     a.add_argument("--depth", type=Path, required=True, help="Folder with cells.csv.gz")
     a.add_argument("--out", type=Path, required=True)
-    a.add_argument("--cols", nargs="+", default=["depth_laplace", "depth_distance"])
+    a.add_argument("--cols", nargs="+", default=["depth_norm", "depth_laplace", "depth_distance"])
     a.add_argument("--min-mass", type=float, default=0.5,
                    help="Need at least this share of the top-k mass on cells with a depth")
     args = a.parse_args()
