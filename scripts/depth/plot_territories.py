@@ -139,16 +139,19 @@ def main() -> None:
     cells.index = cells.index.astype(str)
     cells = cells.join(dep[["depth_laplace"]])
     secs = a.sections or sorted(set(maps["mapped_section"].astype(str)))
-    done = 0
+    done, no_depth = 0, 0
     for s in secs:
         c = cells[cells["Section"].astype(str) == s]
         nuc = maps[maps["mapped_section"].astype(str) == s]
         if c.empty or nuc.empty:
             continue
+        if c["depth_laplace"].notna().sum() < 10:  # no pia or WM found: no depth, no territories
+            no_depth += 1
+            continue
         g = cd.boundaries(c, a.px, cd.DEFAULTS)
         plot(s, c, g, nuc, labels, edges, a.out / f"{s}.png", a.min_nuclei)
         done += 1
-    print(f"{done} section plots from {len(files)} mapped donors in {a.out}; layer edges {np.round(edges, 3).tolist()}")
+    print(f"{done} section plots ({no_depth} sections skipped: no depth) from {len(files)} mapped donors in {a.out}; layer edges {np.round(edges, 3).tolist()}")
 
 
 if __name__ == "__main__":
