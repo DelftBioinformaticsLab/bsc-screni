@@ -18,6 +18,8 @@ Per section:
                  level sets that never cross.
        distance  d_pia / (d_pia + d_wm) with straight-line distances.
      ``depth_um`` is the straight distance to pia, in µm.
+  5. ``depth_norm`` = the primary method (``--primary``, default distance:
+     equidistant). Sections without a WM border get no depth (NaN).
 
 Cells in WM get depth 1 (laplace and distance). Cells in a cortex component that
 does not touch both pia and WM get NaN.
@@ -387,6 +389,8 @@ def main():
     ap.add_argument("--every", type=int, default=1, help="take every n-th section (pilot)")
     ap.add_argument("--px", type=float, default=25.0)
     ap.add_argument("--plots", action="store_true", help="save a PNG per section")
+    ap.add_argument("--primary", choices=["distance", "laplace"], default="distance",
+                    help="method copied into depth_norm (the other stays as a robustness column)")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
@@ -410,7 +414,7 @@ def main():
     allc = allc.join(cells[["x", "y", "Donor ID", "Subclass", "Layer annotation", "Depth from pia",
                             "Normalized depth from pia", "Continuous Pseudo-progression Score"]])
     secdf = pd.DataFrame(rows)
-    allc = add_depth_norm(allc, secdf)
+    allc = add_depth_norm(allc, args.primary)
     secdf["depth_source"] = secdf["section"].map(allc.groupby("section")["depth_source"].agg(
         lambda v: v.mode().iat[0] if v.notna().any() else "none"))
     secdf.to_csv(args.out / "sections.csv", index=False)
@@ -419,19 +423,14 @@ def main():
     log.info("wrote %d cells, %d sections to %s", len(allc), len(rows), args.out)
 
 
-def add_depth_norm(allc: pd.DataFrame, secs: pd.DataFrame) -> pd.DataFrame:
-    """depth_norm: the Laplace depth where a white-matter border was found;
-    otherwise (no WM in the section) distance from pia divided by the donor's
-    median cortical thickness from its other sections (pooled median if none).
-    depth_source says which: laplace, pia_only or none."""
-    th = secs.groupby("donor")["our_thickness_um"].median()
-    pooled = float(secs["our_thickness_um"].median())
-    thick = allc["Donor ID"].map(th).fillna(pooled)
-    lap = allc["depth_laplace"]
-    pia_only = (lap.isna() & allc["depth_um"].notna()).to_numpy()
-    allc["depth_norm"] = lap
-    allc.loc[pia_only, "depth_norm"] = (allc.loc[pia_only, "depth_um"] / thick[pia_only]).clip(0, 1)
-    allc["depth_source"] = np.where(lap.notna(), "laplace", np.where(pia_only, "pia_only", "none"))
+def add_depth_norm(allc: pd.DataFrame, primary: str = "distance") -> pd.DataFrame:
+    """depth_norm: the primary depth, ``depth_distance`` (equidistant, the
+    default) or ``depth_laplace``. Sections without a white-matter border get
+    no depth and are left out downstream: there is no pia-only fallback.
+    depth_source names the method, or "none"."""
+    col = f"depth_{primary}"
+    allc["depth_norm"] = allc[col]
+    allc["depth_source"] = np.where(allc[col].notna(), primary, "none")
     return allc
 
 
