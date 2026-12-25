@@ -82,7 +82,8 @@ def main():
             fig, ax = plt.subplots(2, 2, figsize=(18, 12), gridspec_kw={"height_ratios": [1.2, 1]})
             panel(fig, ax[0, 0], ax[1, 0], b[b["section"] == sec], edges_b, order, colour, a.before_label, rng)
             panel(fig, ax[0, 1], ax[1, 1], af[af["section"] == sec], edges_a, order, colour, a.after_label, rng)
-            note = f" | Duco: {r['problems']}" + (f" ({r['note']})" if isinstance(r["note"], str) and r["note"] else "")
+            txt = [str(x) for x in (r["problems"], r["note"]) if isinstance(x, str) and x.strip()]
+            note = (" | Duco: " + "; ".join(txt)) if txt else ""
             fig.suptitle(f"Section {r['section']}{note}", fontsize=12)
             fig.tight_layout()
             pdf.savefig(fig, dpi=100)
