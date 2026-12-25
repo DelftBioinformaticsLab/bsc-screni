@@ -33,6 +33,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
 import matplotlib
@@ -58,24 +59,51 @@ def layer_edges(c: pd.DataFrame, col: str) -> list[float]:
 
 def holdout_errors(cells: pd.DataFrame, vdir: Path, col: str) -> tuple[pd.DataFrame, dict]:
     """Depth error of held-out cells in the real-mapping setup (scope donor:
-    all of the donor's sections stacked), Cell2Map and random only. Returns
-    the errors (right section only) and the share mapped to the right section."""
+    all of the donor's sections stacked), Cell2Map and random only, for ALL
+    held-out cells, also those mapped to another section.
+
+    The argmax lands on a real MERFISH cell and the files keep its original
+    (x, y) but not its section, so the matched cell is recovered as the cell
+    of the same donor at exactly that position (< 0.5 um; ambiguous or
+    unmatched rows are dropped and counted). Error = |depth of the matched
+    cell - the held-out cell's own depth|. Returns the errors with a
+    right_section flag, plus pooled counts."""
     v = pd.concat([pd.read_csv(f, low_memory=False) for f in sorted(vdir.glob("*_cells.csv"))],
                   ignore_index=True)
     v = v[(v["scope"] == "donor") & v["method"].isin(HOLDOUT_METHODS)].copy()
     v["merfish_cell"] = v["merfish_cell"].astype(str)
-    share = v.groupby("method")["section_correct"].apply(lambda x: float(x.astype(bool).mean())).to_dict()
-    v = v[v["section_correct"].astype(bool)]
-    true_d = v["merfish_cell"].map(cells[col])
-    pred = pd.Series(np.nan, index=v.index)
-    for sec, idx in v[true_d.notna()].groupby("true_section").groups.items():
-        c = cells[(cells["section"] == sec) & cells[col].notna()]
-        if c.empty:
-            continue
-        _, j = cKDTree(c[["x", "y"]].to_numpy()).query(v.loc[idx, ["mapped_x", "mapped_y"]].to_numpy())
-        pred.loc[idx] = c[col].to_numpy()[j]
-    err = pd.DataFrame({"method": v["method"], "err": (pred - true_d).abs()}).dropna()
-    return err, share
+    v["donor"] = v["merfish_cell"].map(cells["Donor ID"])
+    v["true_d"] = v["merfish_cell"].map(cells[col])
+    v["pred_d"] = np.nan
+    n_amb = 0
+    for donor, idx in v.groupby("donor").groups.items():
+        c = cells[cells["Donor ID"] == donor]
+        tree = cKDTree(c[["x", "y"]].to_numpy())
+        q = v.loc[idx, ["mapped_x", "mapped_y"]].to_numpy()
+        hits = tree.query_ball_point(q, r=0.5)
+        dep = c[col].to_numpy()
+        names = c.index.to_numpy()
+        own = v.loc[idx, "merfish_cell"].to_numpy()
+        pred = np.full(len(idx), np.nan)
+        for i, h in enumerate(hits):
+            h = [j for j in h if names[j] != own[i]]
+            if len(h) == 1:
+                pred[i] = dep[h[0]]
+            elif len(h) > 1:
+                n_amb += 1
+        v.loc[idx, "pred_d"] = pred
+    err = pd.DataFrame({"method": v["method"], "right_section": v["section_correct"].astype(bool),
+                        "err": (v["pred_d"] - v["true_d"]).abs()})
+    info = {"n_heldout": int(len(v)), "n_ambiguous": int(n_amb),
+            "n_with_error": int(err["err"].notna().sum()),
+            "share_right_section": v.groupby("method")["section_correct"].apply(
+                lambda x: float(x.astype(bool).mean())).to_dict()}
+    err = err.dropna()
+    for m in HOLDOUT_METHODS:
+        e = err[err["method"] == m]
+        info[m] = {k: (float(g["err"].median()) if len(g) else None) for k, g in
+                   [("all", e), ("right_section", e[e["right_section"]]), ("wrong_section", e[~e["right_section"]])]}
+    return err, info
 
 
 def fig_error(cells: pd.DataFrame, vdir: Path | None, col: str, path: Path):
@@ -86,19 +114,28 @@ def fig_error(cells: pd.DataFrame, vdir: Path | None, col: str, path: Path):
     k = 0
     colours = {"equidistant": "#2b6cb0", "Laplace": "#c05621"}
     if have_v:
-        h, share = holdout_errors(cells, vdir, col)
-        data = [h.loc[h["method"] == m, "err"].to_numpy() for m in HOLDOUT_METHODS]
-        bp = ax[0].boxplot(data, widths=0.6, showfliers=False, patch_artist=True)
-        for b, c in zip(bp["boxes"], ["#2f855a", "0.6"]):
-            b.set_facecolor(c)
-            b.set_alpha(0.7)
-        for i, d in enumerate(data, start=1):
-            if len(d):
-                ax[0].text(i, np.quantile(d, 0.75) + 0.015, f"median {np.median(d):.3f}", ha="center", fontsize=8)
-        ax[0].set_xticks([1, 2])
-        ax[0].set_xticklabels([f"{HOLDOUT_METHODS[m]}\nright section: {share.get(m, np.nan):.0%}"
-                               for m in HOLDOUT_METHODS], fontsize=9)
-        ax[0].set_ylabel("|depth where mapped − own depth|")
+        h, info = holdout_errors(cells, vdir, col)
+        (path.parent / "holdout_summary.json").write_text(json.dumps(info, indent=2))
+        groups = [("all", None), ("right section", True), ("wrong section", False)]
+        w = 0.38
+        for i, (m, c) in enumerate(zip(HOLDOUT_METHODS, ["#2f855a", "0.6"])):
+            data = [h.loc[(h["method"] == m) & ((h["right_section"] == f) if f is not None else True), "err"].to_numpy()
+                    for _, f in groups]
+            pos = np.arange(len(groups)) + (i - 0.5) * w
+            bp = ax[0].boxplot(data, positions=pos, widths=w * 0.9, showfliers=False, patch_artist=True)
+            for bx in bp["boxes"]:
+                bx.set_facecolor(c)
+                bx.set_alpha(0.7)
+            for p_, d in zip(pos, data):
+                if len(d):
+                    ax[0].text(p_, np.quantile(d, 0.75) + 0.015, f"{np.median(d):.3f}", ha="center", fontsize=7)
+        ax[0].set_xticks(range(len(groups)))
+        ax[0].set_xticklabels([g for g, _ in groups], fontsize=9)
+        sh = info["share_right_section"]
+        ax[0].legend([plt.Rectangle((0, 0), 1, 1, fc=c, alpha=0.7) for c in ["#2f855a", "0.6"]],
+                     [f"{HOLDOUT_METHODS[m].replace(chr(10), ' ')} (right section {sh.get(m, np.nan):.0%})"
+                      for m in HOLDOUT_METHODS], fontsize=8, loc="upper left")
+        ax[0].set_ylabel("|depth of matched cell − own depth|")
         ax[0].set_title("A. Held-out MERFISH cells mapped back\n(against all of the donor's sections, as for nuclei)",
                         fontsize=10)
         k = 1
@@ -270,7 +307,7 @@ def main():
     a = ap.parse_args()
     out = a.out or a.run / "validation_plots"
     out.mkdir(parents=True, exist_ok=True)
-    cols = ["merfish_cell", "section", "x", "y", "Subclass", "Layer annotation", "in_wm",
+    cols = ["merfish_cell", "section", "Donor ID", "x", "y", "Subclass", "Layer annotation", "in_wm",
             "Normalized depth from pia", "depth_distance", "depth_laplace", a.col]
     cells = pd.read_csv(a.run / "cells.csv.gz", usecols=list(dict.fromkeys(cols)), index_col="merfish_cell")
     cells.index = cells.index.astype(str)

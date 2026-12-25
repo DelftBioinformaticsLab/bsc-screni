@@ -27,7 +27,7 @@ import pandas as pd
 from scipy.stats import spearmanr
 
 LAYERS = ["L1", "L2/3", "L4", "L5", "L6"]
-COLS = ["section", "depth_laplace", "depth_distance", "depth_um", "Layer annotation",
+COLS = ["section", "depth_laplace", "depth_laplace_phi", "depth_distance", "depth_um", "Layer annotation",
         "Normalized depth from pia", "Depth from pia"]
 
 
@@ -63,6 +63,8 @@ def main():
            "n_sections": int(c["section"].nunique()),
            "n_sections_with_both": int(cx.dropna(subset=["depth_laplace", "depth_distance"])["section"].nunique())}
 
+    # streamline sanity: deep by the field but ~0 by the streamline length
+    res["laplace_streamline_suspect"] = int(((cx["depth_laplace"] < 0.025) & (cx["depth_laplace_phi"] > 0.9)).sum())
     res["distance_vs_laplace"] = pair_stats(cx["depth_distance"].to_numpy(float), cx["depth_laplace"].to_numpy(float))
 
     per_sec = []

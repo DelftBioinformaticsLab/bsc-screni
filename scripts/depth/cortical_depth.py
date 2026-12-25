@@ -224,9 +224,13 @@ def streamline_depth(phi, px, step=0.5, max_steps=800):
     (downhill) and to the WM border (uphill); normalized depth = L_pia /
     (L_pia + L_wm) and thickness = L_pia + L_wm (µm). Returns three arrays."""
     dom = np.isfinite(phi)
-    f = np.where(dom, phi, 0.0)
+    # Fill off-domain pixels with the nearest in-domain phi before taking the
+    # gradient. Filling with 0 made the gradient on the outer pixel ring (WM
+    # border, cut edges) point out of the domain, so streamlines from deep
+    # cells stopped at once and those cells got depth ~0.
+    _, (ni, nj) = ndimage.distance_transform_edt(~dom, return_indices=True)
+    f = phi[ni, nj]
     gi, gj = np.gradient(f)
-    # one-sided at the domain edge: zero the gradient that points outside
     gi[~dom] = 0; gj[~dom] = 0
     pts = np.argwhere(dom).astype(float)
     H, W = phi.shape
