@@ -18,6 +18,9 @@ the depth histogram of all cells, and the depth of each cell per subclass
 Figure 2b, ``depth_sections_neurons.png``: the same, neuronal subclasses only
 (excitatory in layer order, then inhibitory).
 
+Figure 0, ``tissue_excitatory_layers.png``: the same sections as measured,
+excitatory subclasses coloured, all other cells grey (no computed depth).
+
 Figure 3, ``depth_heatmap_neurons.png``: neuronal subclasses x depth bins,
 coloured by the share of each subclass's cells per bin, pooled and for the
 same sections A, B, ... (cortex cells only).
@@ -223,6 +226,39 @@ def fig_neuron_heatmap(cells: pd.DataFrame, col: str, n: int, seed: int, path: P
     plt.close(fig)
 
 
+def fig_tissue_layers(cells: pd.DataFrame, col: str, n: int, seed: int, path: Path):
+    """The measured MERFISH positions of the same sections A, B, ..., with only
+    the excitatory (layer-defining) subclasses coloured; every other cell grey.
+    No computed depth involved: this is the raw tissue to judge the depth by."""
+    pick = pick_sections(cells[cells[col].notna()], n, seed)
+    colours = dict(zip(EXC, ["#e41a1c", "#ff7f00", "#4daf4a", "#984ea3", "#a65628",
+                             "#377eb8", "#17becf", "#f781bf", "#000000"]))
+    ncol = 2
+    nrow = int(np.ceil(len(pick) / ncol))
+    fig, ax = plt.subplots(nrow, ncol, figsize=(9 * ncol, 7.5 * nrow), squeeze=False)
+    for k, sec in enumerate(pick):
+        a = ax[k // ncol, k % ncol]
+        c = cells[cells["section"] == sec]
+        rest = c[~c["Subclass"].isin(EXC)]
+        a.scatter(rest["y"], rest["x"], s=0.5, c="0.85", lw=0, rasterized=True)
+        for sname in EXC:
+            m = c[c["Subclass"] == sname]
+            if len(m):
+                a.scatter(m["y"], m["x"], s=2.5, c=colours[sname], lw=0, alpha=0.85, rasterized=True,
+                          label=f"{sname} ({len(m):,})")
+        a.invert_yaxis()
+        a.set_aspect("equal")
+        a.set_xticks([])
+        a.set_yticks([])
+        a.set_title(f"Section {chr(ord('A') + k)}: measured positions, excitatory neurons coloured", fontsize=10)
+        a.legend(markerscale=4, fontsize=7, loc="best", frameon=False)
+    for k in range(len(pick), nrow * ncol):
+        ax[k // ncol, k % ncol].axis("off")
+    fig.tight_layout()
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run", type=Path, required=True)
@@ -239,6 +275,7 @@ def main():
     cells = pd.read_csv(a.run / "cells.csv.gz", usecols=list(dict.fromkeys(cols)), index_col="merfish_cell")
     cells.index = cells.index.astype(str)
     fig_error(cells, a.validation, a.col, out / "depth_error.png")
+    fig_tissue_layers(cells, a.col, a.n_sections, a.seed, out / "tissue_excitatory_layers.png")
     fig_neuron_heatmap(cells, a.col, a.n_sections, a.seed, out / "depth_heatmap_neurons.png")
     fig_sections(cells, a.col, a.n_sections, a.seed, out / "depth_sections.png")
     fig_sections(cells, a.col, a.n_sections, a.seed, out / "depth_sections_neurons.png", neurons=True)
