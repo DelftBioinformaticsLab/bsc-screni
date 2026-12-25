@@ -1,10 +1,11 @@
 """Validation figures for the cortical depth of one run.
 
 Figure 1, ``depth_error.png``: depth error on held-out MERFISH cells.
-  A  Cell2Map hold-out: MERFISH cells held out, mapped back against the rest
-     (validation_all *_cells.csv). Error = |depth at the mapped position -
-     the cell's own depth|, for cells mapped to the right section, per mapping
-     method and scope, for equidistant and Laplace depth.
+  A  Cell2Map vs a random cell of the same subclass: MERFISH cells held out
+     and mapped back against all of the donor's sections (as for nuclei;
+     validation_all *_cells.csv, scope donor). Error = |depth at the mapped
+     position - the cell's own depth| on ``--col``, cells mapped to the right
+     section; the tick labels give the share that got the right section.
   B  Against SEA-AD's annotated strip: signed error (ours - SEA-AD) per SEA-AD
      layer, equidistant vs Laplace.
 
@@ -13,6 +14,10 @@ section or donor ids). Per section: the cells on the tissue coloured by depth,
 the depth histogram of all cells, and the depth of each cell per subclass
 (subclasses ordered by their pooled median depth). Dashed lines: layer edges
 (midpoints between SEA-AD layer medians on the same depth column).
+
+Figure 3, ``depth_heatmap_neurons.png``: neuronal subclasses x depth bins,
+coloured by the share of each subclass's cells per bin, pooled and for the
+same sections A, B, ... (cortex cells only).
 
 Usage:
     python scripts/depth/plot_depth_validation.py --run output/depth/run_v4 \
@@ -34,6 +39,9 @@ from scipy.spatial import cKDTree
 
 LAYERS = ["L1", "L2/3", "L4", "L5", "L6"]
 METHODS = {"depth_distance": "equidistant", "depth_laplace": "Laplace"}
+HOLDOUT_METHODS = {"cell2map": "Cell2Map", "random": "random cell\nof same subclass"}
+EXC = ["L2/3 IT", "L4 IT", "L5 IT", "L5 ET", "L5/6 NP", "L6 IT", "L6 IT Car3", "L6 CT", "L6b"]
+INH = ["Lamp5", "Lamp5 Lhx6", "Sncg", "Vip", "Pax6", "Chandelier", "Pvalb", "Sst", "Sst Chodl"]
 
 
 def layer_edges(c: pd.DataFrame, col: str) -> list[float]:
@@ -42,52 +50,51 @@ def layer_edges(c: pd.DataFrame, col: str) -> list[float]:
     return [(a + b) / 2 for a, b in zip(med[:-1], med[1:]) if np.isfinite(a) and np.isfinite(b)]
 
 
-def holdout_errors(cells: pd.DataFrame, vdir: Path) -> pd.DataFrame:
+def holdout_errors(cells: pd.DataFrame, vdir: Path, col: str) -> tuple[pd.DataFrame, dict]:
+    """Depth error of held-out cells in the real-mapping setup (scope donor:
+    all of the donor's sections stacked), Cell2Map and random only. Returns
+    the errors (right section only) and the share mapped to the right section."""
     v = pd.concat([pd.read_csv(f, low_memory=False) for f in sorted(vdir.glob("*_cells.csv"))],
                   ignore_index=True)
+    v = v[(v["scope"] == "donor") & v["method"].isin(HOLDOUT_METHODS)].copy()
     v["merfish_cell"] = v["merfish_cell"].astype(str)
-    v = v[v["section_correct"].astype(bool)].copy()
-    out = []
-    for col, name in METHODS.items():
-        true_d = v["merfish_cell"].map(cells[col])
-        pred = pd.Series(np.nan, index=v.index)
-        for sec, idx in v[true_d.notna()].groupby("true_section").groups.items():
-            c = cells[(cells["section"] == sec) & cells[col].notna()]
-            if c.empty:
-                continue
-            _, j = cKDTree(c[["x", "y"]].to_numpy()).query(v.loc[idx, ["mapped_x", "mapped_y"]].to_numpy())
-            pred.loc[idx] = c[col].to_numpy()[j]
-        e = (pred - true_d).abs()
-        out.append(pd.DataFrame({"depth": name, "group": v["method"].astype(str) + " / " + v["scope"].astype(str),
-                                 "err": e}).dropna())
-    return pd.concat(out, ignore_index=True)
+    share = v.groupby("method")["section_correct"].apply(lambda x: float(x.astype(bool).mean())).to_dict()
+    v = v[v["section_correct"].astype(bool)]
+    true_d = v["merfish_cell"].map(cells[col])
+    pred = pd.Series(np.nan, index=v.index)
+    for sec, idx in v[true_d.notna()].groupby("true_section").groups.items():
+        c = cells[(cells["section"] == sec) & cells[col].notna()]
+        if c.empty:
+            continue
+        _, j = cKDTree(c[["x", "y"]].to_numpy()).query(v.loc[idx, ["mapped_x", "mapped_y"]].to_numpy())
+        pred.loc[idx] = c[col].to_numpy()[j]
+    err = pd.DataFrame({"method": v["method"], "err": (pred - true_d).abs()}).dropna()
+    return err, share
 
 
-def fig_error(cells: pd.DataFrame, vdir: Path | None, path: Path):
+def fig_error(cells: pd.DataFrame, vdir: Path | None, col: str, path: Path):
     have_v = vdir is not None and vdir.exists() and any(vdir.glob("*_cells.csv"))
-    fig, ax = plt.subplots(1, 2 if have_v else 1, figsize=(15 if have_v else 8, 5.5), squeeze=False)
+    fig, ax = plt.subplots(1, 2 if have_v else 1, figsize=(14 if have_v else 8, 5.5), squeeze=False,
+                           gridspec_kw={"width_ratios": [0.7, 1.3]} if have_v else None)
     ax = ax[0]
     k = 0
     colours = {"equidistant": "#2b6cb0", "Laplace": "#c05621"}
     if have_v:
-        h = holdout_errors(cells, vdir)
-        groups = sorted(h["group"].unique())
-        w = 0.38
-        for i, (name, col) in enumerate(colours.items()):
-            data = [h.loc[(h["depth"] == name) & (h["group"] == g), "err"].to_numpy() for g in groups]
-            pos = np.arange(len(groups)) + (i - 0.5) * w
-            bp = ax[0].boxplot(data, positions=pos, widths=w * 0.9, showfliers=False, patch_artist=True)
-            for b in bp["boxes"]:
-                b.set_facecolor(col)
-                b.set_alpha(0.6)
-            for p, d in zip(pos, data):
-                if len(d):
-                    ax[0].text(p, np.quantile(d, 0.75) + 0.01, f"{np.median(d):.3f}", ha="center", fontsize=7)
-        ax[0].set_xticks(np.arange(len(groups)))
-        ax[0].set_xticklabels(groups, rotation=20, ha="right", fontsize=8)
-        ax[0].set_ylabel("|mapped depth − own depth|")
-        ax[0].set_title("A. Hold-out MERFISH cells mapped back (right section only)")
-        ax[0].legend([plt.Rectangle((0, 0), 1, 1, fc=c, alpha=0.6) for c in colours.values()], colours.keys())
+        h, share = holdout_errors(cells, vdir, col)
+        data = [h.loc[h["method"] == m, "err"].to_numpy() for m in HOLDOUT_METHODS]
+        bp = ax[0].boxplot(data, widths=0.6, showfliers=False, patch_artist=True)
+        for b, c in zip(bp["boxes"], ["#2f855a", "0.6"]):
+            b.set_facecolor(c)
+            b.set_alpha(0.7)
+        for i, d in enumerate(data, start=1):
+            if len(d):
+                ax[0].text(i, np.quantile(d, 0.75) + 0.015, f"median {np.median(d):.3f}", ha="center", fontsize=8)
+        ax[0].set_xticks([1, 2])
+        ax[0].set_xticklabels([f"{HOLDOUT_METHODS[m]}\nright section: {share.get(m, np.nan):.0%}"
+                               for m in HOLDOUT_METHODS], fontsize=9)
+        ax[0].set_ylabel("|depth where mapped − own depth|")
+        ax[0].set_title("A. Held-out MERFISH cells mapped back\n(against all of the donor's sections, as for nuclei)",
+                        fontsize=10)
         k = 1
     s = cells[cells["Layer annotation"].isin(LAYERS)]
     truth = s["Normalized depth from pia"].to_numpy(float)
@@ -114,10 +121,8 @@ def fig_error(cells: pd.DataFrame, vdir: Path | None, path: Path):
 
 def fig_sections(cells: pd.DataFrame, col: str, n: int, seed: int, path: Path):
     ok = cells[cells[col].notna()]
-    counts = ok.groupby("section").size()
-    secs = sorted(counts[counts >= 2000].index)
+    pick = pick_sections(ok, n, seed)
     rng = np.random.default_rng(seed)
-    pick = sorted(rng.choice(secs, size=min(n, len(secs)), replace=False))
     order = ok.groupby("Subclass")[col].median().sort_values().index.tolist()
     edges = layer_edges(ok, col)
     cmap = plt.get_cmap("tab20")
@@ -162,6 +167,50 @@ def fig_sections(cells: pd.DataFrame, col: str, n: int, seed: int, path: Path):
     plt.close(fig)
 
 
+def pick_sections(ok: pd.DataFrame, n: int, seed: int) -> list:
+    counts = ok.groupby("section").size()
+    secs = sorted(counts[counts >= 2000].index)
+    return sorted(np.random.default_rng(seed).choice(secs, size=min(n, len(secs)), replace=False))
+
+
+def fig_neuron_heatmap(cells: pd.DataFrame, col: str, n: int, seed: int, path: Path, bins: int = 40):
+    """Neuronal subclasses x depth bins; colour = share of the subclass's cells
+    in that bin (each row sums to 1). Cortex cells only (WM cells left out).
+    First panel pooled over all sections, then the same sections A, B, ... as
+    depth_sections.png."""
+    ok = cells[cells[col].notna()]
+    cx = ok[~ok["in_wm"].astype(bool)] if "in_wm" in ok else ok
+    inh = [s for s in cx.loc[cx["Subclass"].isin(INH)].groupby("Subclass")[col].median().sort_values().index]
+    rows = [s for s in EXC if s in set(cx["Subclass"])] + inh
+    edges = layer_edges(ok, col)
+    panels = [("All sections", cx)] + [(f"Section {chr(ord('A') + i)}", cx[cx["section"] == s])
+                                      for i, s in enumerate(pick_sections(ok, n, seed))]
+    fig, ax = plt.subplots(1, len(panels), figsize=(4.2 * len(panels), 7.5), sharey=True, squeeze=False)
+    ax = ax[0]
+    be = np.linspace(0, 1, bins + 1)
+    for a, (title, d) in zip(ax, panels):
+        m = np.full((len(rows), bins), np.nan)
+        for i, s in enumerate(rows):
+            v = d.loc[d["Subclass"] == s, col].to_numpy()
+            if len(v) >= 10:
+                h, _ = np.histogram(v, bins=be)
+                m[i] = h / h.sum()
+        im = a.imshow(m, aspect="auto", cmap="magma", extent=[0, 1, len(rows) - 0.5, -0.5],
+                      vmin=0, vmax=np.nanquantile(m, 0.99) if np.isfinite(m).any() else 1, interpolation="nearest")
+        for e in edges:
+            a.axvline(e, color="w", ls="--", lw=0.8)
+        a.axhline(len([r for r in rows if r in EXC]) - 0.5, color="c", lw=1.2)
+        a.set_title(f"{title} (n={len(d[d['Subclass'].isin(rows)]):,})", fontsize=10)
+        a.set_xlabel("depth (0 pia, 1 WM)")
+        a.set_yticks(range(len(rows)))
+        a.set_yticklabels(rows, fontsize=8)
+    fig.colorbar(im, ax=ax, fraction=0.015, label="share of the subclass's cells")
+    fig.suptitle(f"Neuronal subclasses along cortical depth ({col}); excitatory above the cyan line, "
+                 "inhibitory below; dashed = layer edges; grey rows = fewer than 10 cells", fontsize=10)
+    fig.savefig(path, dpi=130, bbox_inches="tight")
+    plt.close(fig)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run", type=Path, required=True)
@@ -173,11 +222,12 @@ def main():
     a = ap.parse_args()
     out = a.out or a.run / "validation_plots"
     out.mkdir(parents=True, exist_ok=True)
-    cols = ["merfish_cell", "section", "x", "y", "Subclass", "Layer annotation",
+    cols = ["merfish_cell", "section", "x", "y", "Subclass", "Layer annotation", "in_wm",
             "Normalized depth from pia", "depth_distance", "depth_laplace", a.col]
     cells = pd.read_csv(a.run / "cells.csv.gz", usecols=list(dict.fromkeys(cols)), index_col="merfish_cell")
     cells.index = cells.index.astype(str)
-    fig_error(cells, a.validation, out / "depth_error.png")
+    fig_error(cells, a.validation, a.col, out / "depth_error.png")
+    fig_neuron_heatmap(cells, a.col, a.n_sections, a.seed, out / "depth_heatmap_neurons.png")
     fig_sections(cells, a.col, a.n_sections, a.seed, out / "depth_sections.png")
     print("wrote", out)
 

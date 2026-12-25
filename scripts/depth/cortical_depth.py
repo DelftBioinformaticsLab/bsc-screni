@@ -18,8 +18,9 @@ Per section:
                  level sets that never cross.
        distance  d_pia / (d_pia + d_wm) with straight-line distances.
      ``depth_um`` is the straight distance to pia, in µm.
-  5. ``depth_norm`` = the primary method (``--primary``, default distance:
-     equidistant). Sections without a WM border get no depth (NaN).
+  5. ``depth_norm`` = the primary method (``--primary``, default laplace:
+     equidistant lost to it against SEA-AD's strip on curved sections, run
+     v4). Sections without a WM border get no depth (NaN).
 
 Cells in WM get depth 1 (laplace and distance). Cells in a cortex component that
 does not touch both pia and WM get NaN.
@@ -389,7 +390,7 @@ def main():
     ap.add_argument("--every", type=int, default=1, help="take every n-th section (pilot)")
     ap.add_argument("--px", type=float, default=25.0)
     ap.add_argument("--plots", action="store_true", help="save a PNG per section")
-    ap.add_argument("--primary", choices=["distance", "laplace"], default="distance",
+    ap.add_argument("--primary", choices=["distance", "laplace"], default="laplace",
                     help="method copied into depth_norm (the other stays as a robustness column)")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -423,9 +424,9 @@ def main():
     log.info("wrote %d cells, %d sections to %s", len(allc), len(rows), args.out)
 
 
-def add_depth_norm(allc: pd.DataFrame, primary: str = "distance") -> pd.DataFrame:
-    """depth_norm: the primary depth, ``depth_distance`` (equidistant, the
-    default) or ``depth_laplace``. Sections without a white-matter border get
+def add_depth_norm(allc: pd.DataFrame, primary: str = "laplace") -> pd.DataFrame:
+    """depth_norm: the primary depth, ``depth_laplace`` (the default) or
+    ``depth_distance`` (equidistant). Sections without a white-matter border get
     no depth and are left out downstream: there is no pia-only fallback.
     depth_source names the method, or "none"."""
     col = f"depth_{primary}"
