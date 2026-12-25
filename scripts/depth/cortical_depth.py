@@ -167,6 +167,28 @@ def boundaries(cells: pd.DataFrame, px: float, p: dict):
     # pia: tissue edge, away from WM, with layer 1 between it and the first
     # excitatory neurons, and those neurons mostly L2/3 IT
     t_edge = edge(tissue) & cortex & ~ndimage.binary_dilation(wm, iterations=int(p["pia_wm_gap_um"] / px))
+    # Sulci: two banks of cortex whose layer 1 touch, with a sparse strip of
+    # meninges and glia between them. Closing and hole filling make that strip
+    # part of the tissue, so it has no edge and no pia is drawn. A low-excitatory
+    # patch that is not white matter and is mostly enclosed by tissue is taken
+    # as a sulcus; its midline (ridge of the distance to its border) becomes a
+    # pia candidate and goes through the same layer-1 / L2/3 test below.
+    sulc_mid = np.zeros_like(tissue)
+    if p.get("sulcus_pia", 0) > 0:
+        far_wm = ~ndimage.binary_dilation(wm, iterations=max(1, int(p["pia_wm_gap_um"] / px)))
+        lab, n = ndimage.label(cand & ~wm & far_wm & (frac <= thr))
+        outside = ndimage.binary_dilation(~tissue)
+        for k in range(1, n + 1):
+            m = lab == k
+            if m.sum() * px * px < p["sulcus_min_area_um2"]:
+                continue
+            b = edge(m)
+            if (b & outside).sum() / max(b.sum(), 1) > p["sulcus_max_outside"]:
+                continue
+            dt = ndimage.distance_transform_edt(m)
+            ridge = m & (dt >= ndimage.maximum_filter(dt, size=3)) & (dt > 1)
+            sulc_mid |= ridge
+        t_edge = t_edge | sulc_mid
     ex = cells["Class"].to_numpy() == EXCIT
     pia = np.zeros_like(tissue)
     if ex.sum() >= 20 and t_edge.any():
@@ -180,7 +202,7 @@ def boundaries(cells: pd.DataFrame, px: float, p: dict):
         ok = (dist > p["pia_l1_min_um"]) & (up_frac > p["pia_upper_frac"])
         pia[tuple(e_ij[ok].T)] = True
         pia = ndimage.binary_dilation(pia) & t_edge
-        pia = largest(pia, min_frac=0.15)
+        pia = largest(pia, min_frac=p.get("pia_keep_frac", 0.15))
     return dict(lo=lo, shape=shape, ij=ij, tissue=tissue, wm=wm, cortex=cortex, wm_thr=thr,
                 pia=pia, wm_b=wm_b, px=px, dens_max=cell_area_density)
 
@@ -406,7 +428,9 @@ def agreement(cells: pd.DataFrame, dep: pd.DataFrame, seed: int = 0) -> dict:
 DEFAULTS = dict(sigma_um=40, tissue_frac=0.08, mix_sigma_um=100, wm_oligo_frac=0.5,
                 wm_ex_frac=0.05, wm_ex_dens_rel=0.1, wm_thr_min=0.3, wm_thr_max=0.7,
                 wm_min_area_um2=0.2e6, pia_wm_gap_um=300, pia_l1_min_um=60,
-                pia_upper_radius_um=400, pia_upper_frac=0.5)
+                pia_upper_radius_um=400, pia_upper_frac=0.5,
+                pia_keep_frac=0.15, sulcus_pia=0, sulcus_min_area_um2=0.05e6,
+                sulcus_max_outside=0.3)
 
 
 def main():

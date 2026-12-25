@@ -2,7 +2,7 @@
 #SBATCH --account=daic-eemcs-insy-prb
 #SBATCH --partition=daic-eemcs-insy-prb,all
 #SBATCH --job-name=depth-sens
-#SBATCH --array=0-23%8
+#SBATCH --array=0-27%8
 #SBATCH --time=8:00:00
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=96G

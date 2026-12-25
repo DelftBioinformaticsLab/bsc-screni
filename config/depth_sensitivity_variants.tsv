@@ -23,3 +23,7 @@ tissue_frac_0.16	25	tissue_frac=0.16
 combo_A	25	wm_ex_dens_rel=0.20 sigma_um=80
 combo_B	25	wm_ex_dens_rel=0.20 pia_l1_min_um=120
 combo_C	25	wm_ex_dens_rel=0.20 sigma_um=80 pia_l1_min_um=120 mix_sigma_um=50
+sulcus	25	sulcus_pia=1
+piakeep_0.02	25	pia_keep_frac=0.02
+sulcus_piakeep	25	sulcus_pia=1 pia_keep_frac=0.02
+comboB_sulcus_piakeep	25	wm_ex_dens_rel=0.20 pia_l1_min_um=120 sulcus_pia=1 pia_keep_frac=0.02
