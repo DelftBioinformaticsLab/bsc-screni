@@ -170,10 +170,30 @@ def subclass_order(ok: pd.DataFrame, col: str, neurons: bool) -> list:
     return ok.groupby("Subclass")[col].median().sort_values().index.tolist()
 
 
+def section_borders(all_cells: pd.DataFrame, params: dict, px: float) -> list:
+    """Recompute the pia and the white-matter border of one section with the
+    run's parameters (all cell types, as in the run). Returns [(xy, colour, label)]."""
+    import cortical_depth as cdm
+    c = all_cells.copy()
+    c["Class"] = np.where(c["Subclass"].isin(EXC), cdm.EXCIT, "other")
+    g = cdm.boundaries(c, px, params)
+    out = []
+    for mask, colr, lab in ((g["pia"], "#d62728", "inferred pia"), (g["wm_b"], "#111111", "white matter starts")):
+        ij = np.argwhere(mask)
+        out.append((g["lo"] + (ij + 0.5) * px, colr, lab))
+    return out
+
+
 def draw_section_row(fig, ax, c: pd.DataFrame, col: str, lab: str, what: str, order: list,
-                     colour: dict, edges: list, rng):
-    """One section: tissue coloured by depth, depth histogram, per-subclass strip."""
+                     colour: dict, edges: list, rng, borders: list | None = None):
+    """One section: tissue coloured by depth, depth histogram, per-subclass strip.
+    borders: optional [(xy, colour, label)] drawn on the tissue map."""
     sc = ax[0].scatter(c["y"], c["x"], c=c[col], s=0.6, cmap="viridis", vmin=0, vmax=1, rasterized=True)
+    for xy, colr, blab in borders or []:
+        if len(xy):
+            ax[0].scatter(xy[:, 1], xy[:, 0], s=2.5, c=colr, marker="s", linewidths=0, label=blab, rasterized=True)
+    if borders:
+        ax[0].legend(loc="lower left", fontsize=7, markerscale=3, frameon=True)
     ax[0].invert_yaxis()
     ax[0].set_aspect("equal")
     ax[0].set_xticks([])
@@ -225,7 +245,8 @@ def fig_sections(cells: pd.DataFrame, col: str, n: int, seed: int, path: Path, n
     plt.close(fig)
 
 
-def fig_all_sections_neurons(cells: pd.DataFrame, col: str, seed: int, out: Path, numbering: Path | None = None):
+def fig_all_sections_neurons(cells: pd.DataFrame, col: str, seed: int, out: Path, numbering: Path | None = None,
+                             params: dict | None = None):
     """Figure 2b for every section with a depth: one page per section in
     neurons_all_sections.pdf and one PNG each in neurons_all_sections/.
     Sections are numbered 01, 02, ... in sorted order; no ids are shown."""
@@ -254,7 +275,11 @@ def fig_all_sections_neurons(cells: pd.DataFrame, col: str, seed: int, out: Path
         for k, sec in enumerate(secs, start=1):
             lab = labels[sec]
             fig, ax = plt.subplots(1, 3, figsize=(20, 6.6), gridspec_kw={"width_ratios": [1.1, 0.8, 1.3]})
-            draw_section_row(fig, ax, nok[nok["section"] == sec], col, lab, "neurons", order, colour, edges, rng)
+            brd = None
+            if params is not None:
+                p = {k: v for k, v in params.items() if k != "px"}
+                brd = section_borders(cells[cells["section"] == sec], p, params.get("px", 25.0))
+            draw_section_row(fig, ax, nok[nok["section"] == sec], col, lab, "neurons", order, colour, edges, rng, brd)
             fig.suptitle(f"Section {lab}: neuronal subclasses along depth ({col}); "
                          "dashed = layer edges", y=1.0)
             fig.tight_layout()
@@ -351,7 +376,15 @@ def main():
     ap.add_argument("--all-sections", action="store_true", help="also figure 2b for every section (PDF + PNGs)")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--numbering-run", type=Path, help="keep section numbers of this earlier run (review numbers)")
+    ap.add_argument("--borders", action="store_true",
+                    help="draw the inferred pia and white-matter border on the all-sections maps "
+                         "(recomputed with the run's params.json)")
     a = ap.parse_args()
+    params = None
+    if a.borders:
+        import json, sys
+        sys.path.insert(0, str(Path(__file__).parent))
+        params = json.loads((a.run / "params.json").read_text())
     out = a.out or a.run / "validation_plots"
     out.mkdir(parents=True, exist_ok=True)
     cols = ["merfish_cell", "section", "Donor ID", "x", "y", "Subclass", "Layer annotation", "in_wm",
@@ -364,7 +397,7 @@ def main():
     fig_sections(cells, a.col, a.n_sections, a.seed, out / "depth_sections.png")
     fig_sections(cells, a.col, a.n_sections, a.seed, out / "depth_sections_neurons.png", neurons=True)
     if a.all_sections:
-        print("all-sections pages:", fig_all_sections_neurons(cells, a.col, a.seed, out, a.numbering_run))
+        print("all-sections pages:", fig_all_sections_neurons(cells, a.col, a.seed, out, a.numbering_run, params))
     print("wrote", out)
 
 
