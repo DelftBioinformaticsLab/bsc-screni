@@ -15,6 +15,9 @@ the depth histogram of all cells, and the depth of each cell per subclass
 (subclasses ordered by their pooled median depth). Dashed lines: layer edges
 (midpoints between SEA-AD layer medians on the same depth column).
 
+Figure 2b, ``depth_sections_neurons.png``: the same, neuronal subclasses only
+(excitatory in layer order, then inhibitory).
+
 Figure 3, ``depth_heatmap_neurons.png``: neuronal subclasses x depth bins,
 coloured by the share of each subclass's cells per bin, pooled and for the
 same sections A, B, ... (cortex cells only).
@@ -119,12 +122,21 @@ def fig_error(cells: pd.DataFrame, vdir: Path | None, col: str, path: Path):
     plt.close(fig)
 
 
-def fig_sections(cells: pd.DataFrame, col: str, n: int, seed: int, path: Path):
+def fig_sections(cells: pd.DataFrame, col: str, n: int, seed: int, path: Path, neurons: bool = False):
+    """neurons=True: only neuronal subclasses, excitatory in layer order then
+    inhibitory by pooled median depth; same sections as with neurons=False."""
     ok = cells[cells[col].notna()]
     pick = pick_sections(ok, n, seed)
-    rng = np.random.default_rng(seed)
-    order = ok.groupby("Subclass")[col].median().sort_values().index.tolist()
     edges = layer_edges(ok, col)
+    rng = np.random.default_rng(seed)
+    what = "neurons" if neurons else "cells"
+    if neurons:
+        ok = ok[ok["Subclass"].isin(EXC + INH)]
+        present = set(ok["Subclass"])
+        inh = ok[ok["Subclass"].isin(INH)].groupby("Subclass")[col].median().sort_values().index.tolist()
+        order = [s for s in EXC if s in present] + inh
+    else:
+        order = ok.groupby("Subclass")[col].median().sort_values().index.tolist()
     cmap = plt.get_cmap("tab20")
     colour = {s: cmap(i % 20) for i, s in enumerate(order)}
 
@@ -138,14 +150,14 @@ def fig_sections(cells: pd.DataFrame, col: str, n: int, seed: int, path: Path):
         ax[r, 0].set_aspect("equal")
         ax[r, 0].set_xticks([])
         ax[r, 0].set_yticks([])
-        ax[r, 0].set_title(f"Section {lab}: cells coloured by depth (n={len(c):,})")
+        ax[r, 0].set_title(f"Section {lab}: {what} coloured by depth (n={len(c):,})")
         fig.colorbar(sc, ax=ax[r, 0], fraction=0.04, label="depth (0 pia, 1 WM)")
 
         ax[r, 1].hist(c[col], bins=50, range=(0, 1), orientation="horizontal", color="0.45")
         ax[r, 1].set_ylim(1, 0)
         ax[r, 1].set_ylabel("depth")
         ax[r, 1].set_xlabel("cells")
-        ax[r, 1].set_title(f"Section {lab}: all cells")
+        ax[r, 1].set_title(f"Section {lab}: all {what}")
 
         here = [s for s in order if (c["Subclass"] == s).sum() >= 5]
         for i, s in enumerate(here):
@@ -229,6 +241,7 @@ def main():
     fig_error(cells, a.validation, a.col, out / "depth_error.png")
     fig_neuron_heatmap(cells, a.col, a.n_sections, a.seed, out / "depth_heatmap_neurons.png")
     fig_sections(cells, a.col, a.n_sections, a.seed, out / "depth_sections.png")
+    fig_sections(cells, a.col, a.n_sections, a.seed, out / "depth_sections_neurons.png", neurons=True)
     print("wrote", out)
 
 
