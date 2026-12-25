@@ -49,13 +49,15 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", type=Path, default=Path("output/depth/sensitivity"))
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--variants", nargs="*", help="variant dirs under --root (default: the rows of config/depth_sensitivity_variants.tsv); the first is the reference")
     ap.add_argument("--review", type=Path, help="Duco's section review CSV (section = 01..66 as in the all-sections figure)")
     ap.add_argument("--review-run", type=Path, default=Path("output/depth/run_v6"),
                     help="run whose sorted neuron sections define the 01..66 numbering")
     a = ap.parse_args()
-    names = [l.split("\t")[0] for l in Path("config/depth_sensitivity_variants.tsv").read_text().splitlines()
+    names = a.variants or [l.split("\t")[0] for l in Path("config/depth_sensitivity_variants.tsv").read_text().splitlines()
              if l and not l.startswith("#")]
-    base_secs = pd.read_csv(a.root / "base" / "sections.csv")
+    ref = names[0]
+    base_secs = pd.read_csv(a.root / ref / "sections.csv")
     floor_secs = set(base_secs.loc[np.isclose(base_secs["wm_thr"], 0.3), "section"])
     donors = sorted(base_secs["donor"].unique())
     rng = np.random.default_rng(a.seed)
@@ -78,7 +80,7 @@ def main():
             continue
         c = pd.read_csv(f, usecols=COLS, index_col="merfish_cell")
         q = quality_flags(c)
-        if n == "base":
+        if n == ref:
             res["quality_rule"] = qsummary(q)
             res["base_without_quality_rule"] = strip(c)
         c = q[q["q_ok"]]
@@ -93,7 +95,7 @@ def main():
             res[n]["strip_good"] = strip(c[~c["section"].isin(flagged)])
     rows = []
     for n in med:
-        d = (med[n] - med["base"]).abs()
+        d = (med[n] - med[ref]).abs()
         res[n]["median_shift_max"] = float(d.max())
         res[n]["median_shift_mean"] = float(d.mean())
         res[n]["subclass_medians"] = {k: (None if pd.isna(v) else round(float(v), 4)) for k, v in med[n].items()}
@@ -106,7 +108,7 @@ def main():
     best = tab["tune_mae"].idxmin()
     res["heldout"] = {"donors_tune": len(tune), "donors_test": len(donors) - len(tune),
                       "picked_on_tune": best, "test_mae_picked": float(tab.loc[best, "test_mae"]),
-                      "test_mae_base": float(tab.loc["base", "test_mae"]),
+                      "test_mae_reference": float(tab.loc[ref, "test_mae"]),
                       "floor_sections": len(floor_secs)}
     if flagged:
         res["heldout"]["flagged_sections"] = len(flagged)

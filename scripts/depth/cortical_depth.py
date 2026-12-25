@@ -126,6 +126,20 @@ def largest(mask, min_frac=0.0):
     return np.isin(lab, keep)
 
 
+def close_along(seg, curve, k):
+    """Morphological closing of seg along a thin curve: grow k pixels along
+    the curve, then shrink k pixels from the ends. Gaps up to 2k pixels
+    between two pieces are filled; free ends end where they were."""
+    if k <= 0 or not seg.any():
+        return seg
+    s = seg.copy()
+    for _ in range(k):
+        s = (ndimage.binary_dilation(s, structure=np.ones((3, 3))) & curve) | s
+    for _ in range(k):
+        s = s & ~ndimage.binary_dilation(curve & ~s, structure=np.ones((3, 3))) | seg
+    return s
+
+
 def edge(mask):
     return mask & ~ndimage.binary_erosion(mask, border_value=0)
 
@@ -209,6 +223,8 @@ def boundaries(cells: pd.DataFrame, px: float, p: dict):
         pia[tuple(e_ij[ok].T)] = True
         pia = ndimage.binary_dilation(pia) & t_edge
         pia = largest(pia, min_frac=p.get("pia_keep_frac", 0.15))
+        if p.get("pia_close_um", 0) > 0:
+            pia = close_along(pia, t_edge, int(round(p["pia_close_um"] / (2 * px))))
     return dict(lo=lo, shape=shape, ij=ij, tissue=tissue, wm=wm, cortex=cortex, wm_thr=thr,
                 pia=pia, wm_b=wm_b, px=px, dens_max=cell_area_density)
 
@@ -440,7 +456,7 @@ DEFAULTS = dict(sigma_um=40, tissue_frac=0.08, mix_sigma_um=100, wm_oligo_frac=0
                 wm_min_area_um2=0.2e6, pia_wm_gap_um=300, pia_l1_min_um=120,
                 pia_upper_radius_um=400, pia_upper_frac=0.5,
                 pia_keep_frac=0.15, sulcus_pia=1, sulcus_min_area_um2=0.05e6,
-                sulcus_max_outside=0.3, pia_upper_k=20)
+                sulcus_max_outside=0.3, pia_upper_k=20, pia_close_um=0)
 
 
 def main():
