@@ -220,6 +220,20 @@ def boundaries(cells: pd.DataFrame, px: float, p: dict):
             nb = tree.query_ball_point(e_xy, p["pia_upper_radius_um"])
             up_frac = np.array([upper[n].mean() if len(n) else 0.0 for n in nb])
         ok = (dist > p["pia_l1_min_um"]) & (up_frac > p["pia_upper_frac"])
+        if p.get("pia_smooth_um", 0) > 0:
+            # decide per stretch of edge, not per pixel: the share of edge
+            # pixels within pia_smooth_um (on the same connected edge) that
+            # pass the test; pia where most of the stretch passes
+            lab_e, _ = ndimage.label(t_edge, structure=np.ones((3, 3)))
+            comp = lab_e[e_ij[:, 0], e_ij[:, 1]]
+            sm = np.zeros(len(ok))
+            for k in np.unique(comp):
+                m = np.flatnonzero(comp == k)
+                t = cKDTree(e_xy[m])
+                nb = t.query_ball_point(e_xy[m], p["pia_smooth_um"])
+                okm = ok[m].astype(float)
+                sm[m] = [okm[n].mean() for n in nb]
+            ok = sm > 0.5
         pia[tuple(e_ij[ok].T)] = True
         pia = ndimage.binary_dilation(pia) & t_edge
         pia = largest(pia, min_frac=p.get("pia_keep_frac", 0.15))
@@ -456,7 +470,7 @@ DEFAULTS = dict(sigma_um=40, tissue_frac=0.08, mix_sigma_um=100, wm_oligo_frac=0
                 wm_min_area_um2=0.2e6, pia_wm_gap_um=300, pia_l1_min_um=120,
                 pia_upper_radius_um=400, pia_upper_frac=0.5,
                 pia_keep_frac=0.15, sulcus_pia=1, sulcus_min_area_um2=0.05e6,
-                sulcus_max_outside=0.3, pia_upper_k=20, pia_close_um=0)
+                sulcus_max_outside=0.3, pia_upper_k=20, pia_close_um=0, pia_smooth_um=0)
 
 
 def main():
