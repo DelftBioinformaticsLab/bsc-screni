@@ -27,3 +27,6 @@ sulcus	25	sulcus_pia=1
 piakeep_0.02	25	pia_keep_frac=0.02
 sulcus_piakeep	25	sulcus_pia=1 pia_keep_frac=0.02
 comboB_sulcus_piakeep	25	wm_ex_dens_rel=0.20 pia_l1_min_um=120 sulcus_pia=1 pia_keep_frac=0.02
+upperk	25	pia_upper_k=20
+sulcus_upperk	25	sulcus_pia=1 pia_upper_k=20
+comboB_sulcus_upperk	25	wm_ex_dens_rel=0.20 pia_l1_min_um=120 sulcus_pia=1 pia_upper_k=20

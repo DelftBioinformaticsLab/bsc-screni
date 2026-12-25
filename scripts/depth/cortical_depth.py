@@ -197,8 +197,14 @@ def boundaries(cells: pd.DataFrame, px: float, p: dict):
         e_xy = lo + (e_ij + 0.5) * px
         dist, _ = tree.query(e_xy)
         upper = (cells["Subclass"].to_numpy()[ex] == UPPER)
-        nb = tree.query_ball_point(e_xy, p["pia_upper_radius_um"])
-        up_frac = np.array([upper[n].mean() if len(n) else 0.0 for n in nb])
+        if p.get("pia_upper_k", 0) > 0:
+            # the k nearest excitatory neurons, however far: a frayed or thick
+            # layer 1 can have none within a fixed radius
+            _, nn = tree.query(e_xy, k=int(min(p["pia_upper_k"], ex.sum())))
+            up_frac = upper[np.atleast_2d(nn)].mean(axis=1) if nn.ndim > 1 else upper[nn].astype(float)
+        else:
+            nb = tree.query_ball_point(e_xy, p["pia_upper_radius_um"])
+            up_frac = np.array([upper[n].mean() if len(n) else 0.0 for n in nb])
         ok = (dist > p["pia_l1_min_um"]) & (up_frac > p["pia_upper_frac"])
         pia[tuple(e_ij[ok].T)] = True
         pia = ndimage.binary_dilation(pia) & t_edge
@@ -430,7 +436,7 @@ DEFAULTS = dict(sigma_um=40, tissue_frac=0.08, mix_sigma_um=100, wm_oligo_frac=0
                 wm_min_area_um2=0.2e6, pia_wm_gap_um=300, pia_l1_min_um=60,
                 pia_upper_radius_um=400, pia_upper_frac=0.5,
                 pia_keep_frac=0.15, sulcus_pia=0, sulcus_min_area_um2=0.05e6,
-                sulcus_max_outside=0.3)
+                sulcus_max_outside=0.3, pia_upper_k=0)
 
 
 def main():
