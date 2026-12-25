@@ -20,3 +20,6 @@ tissue_sigma_20	25	sigma_um=20
 tissue_sigma_80	25	sigma_um=80
 tissue_frac_0.04	25	tissue_frac=0.04
 tissue_frac_0.16	25	tissue_frac=0.16
+combo_A	25	wm_ex_dens_rel=0.20 sigma_um=80
+combo_B	25	wm_ex_dens_rel=0.20 pia_l1_min_um=120
+combo_C	25	wm_ex_dens_rel=0.20 sigma_um=80 pia_l1_min_um=120 mix_sigma_um=50
