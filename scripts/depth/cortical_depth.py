@@ -465,12 +465,16 @@ def agreement(cells: pd.DataFrame, dep: pd.DataFrame, seed: int = 0) -> dict:
 # on the tune donors of the sensitivity run (test-donor strip error 0.054 ->
 # 0.035); sulcus_pia and pia_upper_k on after Duco's review of all sections
 # (pia missing in sulci and along frayed layer 1).
+# v8 final (2026-12-25, Duco): pia decided per 250 µm stretch of edge, and gaps
+# up to 1 mm between pia pieces bridged (a cut edge spans the full cortex,
+# 3-4 mm, so a short gap is damaged layer 1). Pia pieces per section 29 -> 2;
+# strip error unchanged (0.043).
 DEFAULTS = dict(sigma_um=40, tissue_frac=0.08, mix_sigma_um=100, wm_oligo_frac=0.5,
                 wm_ex_frac=0.05, wm_ex_dens_rel=0.2, wm_thr_min=0.3, wm_thr_max=0.7,
                 wm_min_area_um2=0.2e6, pia_wm_gap_um=300, pia_l1_min_um=120,
                 pia_upper_radius_um=400, pia_upper_frac=0.5,
                 pia_keep_frac=0.15, sulcus_pia=1, sulcus_min_area_um2=0.05e6,
-                sulcus_max_outside=0.3, pia_upper_k=20, pia_close_um=0, pia_smooth_um=0)
+                sulcus_max_outside=0.3, pia_upper_k=20, pia_close_um=1000, pia_smooth_um=250)
 
 
 def main():
