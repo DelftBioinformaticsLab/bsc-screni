@@ -49,6 +49,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", type=Path, default=Path("output/depth/sensitivity"))
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--review", type=Path, help="Duco's section review CSV (section = 01..66 as in the all-sections figure)")
+    ap.add_argument("--review-run", type=Path, default=Path("output/depth/run_v6"),
+                    help="run whose sorted neuron sections define the 01..66 numbering")
     a = ap.parse_args()
     names = [l.split("\t")[0] for l in Path("config/depth_sensitivity_variants.tsv").read_text().splitlines()
              if l and not l.startswith("#")]
@@ -57,6 +60,16 @@ def main():
     donors = sorted(base_secs["donor"].unique())
     rng = np.random.default_rng(a.seed)
     tune = set(rng.choice(donors, size=len(donors) // 2, replace=False))
+    flagged = set()
+    if a.review:
+        rv = pd.read_csv(a.review, dtype={"section": str})
+        rc = pd.read_csv(a.review_run / "cells.csv.gz", usecols=["section", "Subclass", "depth_norm"])
+        neur = ["L2/3 IT", "L4 IT", "L5 IT", "L5 ET", "L5/6 NP", "L6 IT", "L6 IT Car3", "L6 CT", "L6b", "Lamp5",
+                "Lamp5 Lhx6", "Sncg", "Vip", "Pax6", "Chandelier", "Pvalb", "Sst", "Sst Chodl"]
+        order = sorted(rc.loc[rc["Subclass"].isin(neur) & rc["depth_norm"].notna(), "section"].unique())
+        num = {f"{k:02d}": s_ for k, s_ in enumerate(order, start=1)}
+        flagged = {num[x] for x in rv.loc[rv["status"] == "issue", "section"] if x in num}
+        sec_donor = base_secs.set_index("section")["donor"]
     res, med = {}, {}
     for n in names:
         f = a.root / n / "cells.csv.gz"
@@ -75,6 +88,9 @@ def main():
                   "strip_all": strip(c), "strip_tune": strip(c[c["Donor ID"].isin(tune)]),
                   "strip_test": strip(c[~c["Donor ID"].isin(tune)]),
                   "strip_floor_sections": strip(c[c["section"].isin(floor_secs)])}
+        if flagged:
+            res[n]["strip_flagged"] = strip(c[c["section"].isin(flagged)])
+            res[n]["strip_good"] = strip(c[~c["section"].isin(flagged)])
     rows = []
     for n in med:
         d = (med[n] - med["base"]).abs()
@@ -83,7 +99,8 @@ def main():
         res[n]["subclass_medians"] = {k: (None if pd.isna(v) else round(float(v), 4)) for k, v in med[n].items()}
         r = res[n]
         rows.append({"variant": n, "sections": r["sections_with_depth"], **{f"strip_{k}": r["strip_all"].get(k) for k in ("spearman", "mae", "bias")},
-                     "floor_mae": r["strip_floor_sections"].get("mae"), "shift_max": r["median_shift_max"],
+                     "floor_mae": r["strip_floor_sections"].get("mae"),
+                     "flagged_mae": r.get("strip_flagged", {}).get("mae"), "good_mae": r.get("strip_good", {}).get("mae"), "shift_max": r["median_shift_max"],
                      "shift_mean": r["median_shift_mean"], "tune_mae": r["strip_tune"].get("mae"), "test_mae": r["strip_test"].get("mae")})
     tab = pd.DataFrame(rows).set_index("variant")
     best = tab["tune_mae"].idxmin()
@@ -91,6 +108,9 @@ def main():
                       "picked_on_tune": best, "test_mae_picked": float(tab.loc[best, "test_mae"]),
                       "test_mae_base": float(tab.loc["base", "test_mae"]),
                       "floor_sections": len(floor_secs)}
+    if flagged:
+        res["heldout"]["flagged_sections"] = len(flagged)
+        res["heldout"]["flagged_in_test_donors"] = int(sum(sec_donor.get(x) not in tune for x in flagged))
     tab.round(4).to_csv(a.root / "sensitivity_summary.csv")
     (a.root / "sensitivity_summary.json").write_text(json.dumps(res, indent=2))
     print(tab.round(4).to_string())
