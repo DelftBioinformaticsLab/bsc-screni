@@ -52,7 +52,7 @@ def make_model(pool, d, px, n=2000, restarts=8):
     lab = np.concatenate([((x[:, None] - c[None]) ** 2).sum(-1).argmin(1) for x in np.array_split(X, 20)])
     mix = np.stack([wide[lab == k].mean(0) for k in range(len(c))])
     r = np.array([rel[lab == k].mean() for k in range(len(c))])
-    names = db.name_domains(mix, r, G["subs"], G["excit"])
+    names = db.name_domains(mix, r, G["subs"], G["excit"], d["low_rel"])
     return dict(d=d, subclasses=G["subs"], centres=c, names=names), mix, r, np.bincount(lab, minlength=len(c)) / len(lab)
 
 
@@ -77,8 +77,13 @@ def score(c):
     s = s.dropna(subset=["depth_laplace"])
     for n, m in (("tune", s["Donor ID"].isin(G["tune"])), ("test", ~s["Donor ID"].isin(G["tune"]))):
         e = s.loc[m, "depth_laplace"] - s.loc[m, "Normalized depth from pia"]
+        out[f"{n}_big"] = float((e.abs() > 0.25).mean())
         out[f"{n}_mae"], out[f"{n}_bias"] = float(e.abs().median()), float(e.median())
         out[f"{n}_rho"] = float(spearmanr(s.loc[m, "depth_laplace"], s.loc[m, "Normalized depth from pia"])[0])
+    if G["flagged"]:
+        e = (s["depth_laplace"] - s["Normalized depth from pia"]).abs()
+        f = s["section"].isin(G["flagged"])
+        out["flagged_mae"], out["good_mae"] = float(e[f].median()), float(e[~f].median())
     # outside the strip: how tight each layer-bound type sits within a section
     o = q[q["Layer annotation"].isin(LAYERS).to_numpy() == False]  # noqa: E712
     o = o[~o["in_wm"].astype(bool)].dropna(subset=["depth_laplace"])
@@ -89,6 +94,17 @@ def score(c):
         sp.append(iqr.median())
     out["spread_outside"] = float(np.mean(sp))
     return out
+
+
+def flagged_sections(review, run):
+    """Section names behind Duco's review numbers with status "issue"."""
+    neur = ["L2/3 IT", "L4 IT", "L5 IT", "L5 ET", "L5/6 NP", "L6 IT", "L6 IT Car3", "L6 CT", "L6b", "Lamp5",
+            "Lamp5 Lhx6", "Sncg", "Vip", "Pax6", "Chandelier", "Pvalb", "Sst", "Sst Chodl"]
+    rv = pd.read_csv(review, dtype={"section": str})
+    rc = pd.read_csv(run / "cells.csv.gz", usecols=["section", "Subclass", "depth_norm"])
+    order = sorted(rc.loc[rc["Subclass"].isin(neur) & rc["depth_norm"].notna(), "section"].unique())
+    num = {f"{k:02d}": x for k, x in enumerate(order, start=1)}
+    return {num[x] for x in rv.loc[rv["status"] == "issue", "section"] if x in num}
 
 
 def run(pool, model, px):
@@ -104,7 +120,10 @@ def main():
     ap.add_argument("--px", type=float, default=25.0)
     ap.add_argument("--jobs", type=int, default=16)
     ap.add_argument("--variant", action="append", default=[], help='"key=value key=value"; repeat for a sweep')
+    ap.add_argument("--review", type=Path, help="section review CSV; reported only, never used to choose")
+    ap.add_argument("--review-run", type=Path)
     a = ap.parse_args()
+    G["flagged"] = flagged_sections(a.review, a.review_run) if a.review else set()
     cells = cd.load_cells()
     cells = quality_flags(cells, "Section")
     G["by"] = {s: c for s, c in cells.groupby("Section", sort=True)}

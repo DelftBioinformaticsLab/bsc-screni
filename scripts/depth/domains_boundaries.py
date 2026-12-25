@@ -33,7 +33,10 @@ WM, L1, CTX = 0, 1, 2
 DOM = dict(k=12, narrow_um=60, wide_um=150, dens_weight=0.5, smooth_um=40,
            wm_min_area_um2=0.2e6, wm_keep_frac=0.25, l1_min_area_um2=0.03e6,
            island_um2=0.1e6, pia_wm_gap_um=300, pia_keep_frac=0.05,
-           mid_ratio=0.8, mid_min_um=40, l1_reach_um=60)
+           mid_ratio=0.8, mid_min_um=40, l1_reach_um=60, low_rel=0.35,
+           upper_min=0.5, source=0)
+# source: 0 domains, 1 rule WM + domain pia, 2 rules + domain midline, 3 domain WM + rule pia
+RULES = cd.boundaries
 
 
 def tissue_mask(ij, shape, px, p):
@@ -65,7 +68,9 @@ def features(cells, subclasses, px, p, d):
     ref = max(np.percentile(exd[tissue], 90), 1e-9) if tissue.any() else 1.0
     rel = np.clip(exd / ref, 0, 1.5)
     feats.append(d["dens_weight"] * np.sqrt(rel)[..., None])
-    return dict(lo=lo, shape=shape, ij=ij, dens=dens), tissue, np.concatenate(feats, -1), wide, rel
+    up = cd.density(ij, shape, d["wide_um"] / px, (sub == cd.UPPER).astype(float))
+    upper = np.divide(up, exd, out=np.zeros_like(up), where=exd > 1e-9)
+    return dict(lo=lo, shape=shape, ij=ij, dens=dens, upper=upper), tissue, np.concatenate(feats, -1), wide, rel
 
 
 def fit(X, k, seed=0, restarts=8):
@@ -81,13 +86,13 @@ def fit(X, k, seed=0, restarts=8):
     return out
 
 
-def name_domains(mix, rel, subclasses, excit):
+def name_domains(mix, rel, subclasses, excit, low_rel=0.35):
     """WM / L1 / cortex per domain, from its mean cell-type mix (K x types) and
     relative excitatory density (K). Few excitatory neurons = not cortex; of
-    those, more oligodendrocytes than half of the cells' glia/other = WM."""
+    those, more than 40% oligodendrocytes = WM, the rest = layer 1."""
     ex = mix[:, [subclasses.index(c) for c in subclasses if c in excit]].sum(1)
     ol = mix[:, subclasses.index(cd.OLIGO)]
-    low = (rel < 0.35) & (ex < 0.5 * np.median(ex[rel >= 0.35]))
+    low = (rel < low_rel) & (ex < 0.5 * np.median(ex[rel >= low_rel]))
     out = np.full(len(mix), CTX)
     out[low] = L1
     out[low & (ol > 0.4)] = WM
@@ -102,10 +107,11 @@ def drop_small(mask, min_px):
     return np.isin(lab, 1 + np.flatnonzero(size >= min_px))
 
 
-def midline(space, cortex, px, ratio, min_um):
+def midline(space, cortex, px, ratio, min_um, ok=None):
     """Pixels of ``space`` halfway between two banks of ``cortex``: the nearest
     cortex pixels of two neighbours lie far apart compared with how far away
-    they are (ratio 1 = on opposite sides)."""
+    they are (ratio 1 = on opposite sides). ``ok``: pixels whose nearest
+    cortex may count as a bank."""
     if not cortex.any():
         return np.zeros_like(space)
     dist, (fi, fj) = ndimage.distance_transform_edt(~cortex, return_indices=True)
@@ -116,6 +122,8 @@ def midline(space, cortex, px, ratio, min_um):
         a, b = tuple(a), tuple(b)
         sep = np.hypot(fi[a] - fi[b], fj[a] - fj[b])
         far = np.minimum(dist[a], dist[b]) * px >= min_um
+        if ok is not None:
+            far = far & ok[a] & ok[b]
         hit = space[a] & space[b] & far & (sep >= ratio * (dist[a] + dist[b]))
         out[a] |= hit; out[b] |= hit
     return out
@@ -146,11 +154,15 @@ def boundaries(cells, px, p, model):
     r, tissue, F, _, _ = features(cells, model["subclasses"], px, p, d)
     lab = label_image(F, tissue, model["centres"], model["names"], px, d)
     a = px * px
+    src = int(d["source"])
+    rule = RULES(cells, px, p) if src else None
     wm = ndimage.binary_opening(lab == WM)
     wm = cd.largest(wm, d["wm_keep_frac"]) if wm.sum() * a >= d["wm_min_area_um2"] else np.zeros_like(wm)
     if wm.any():   # specks of cortex inside white matter
         holes = ndimage.binary_fill_holes(wm) & ~wm
         wm |= holes & ~drop_small(holes, d["island_um2"] / a)
+    if src in (1, 2):
+        wm = rule["wm"]
     cortex = tissue & ~wm
     # neuron-bearing cortex without the small islands that scattered neurons
     # leave in a sulcus or a frayed layer 1
@@ -160,9 +172,20 @@ def boundaries(cells, px, p, model):
     near_wm = ndimage.binary_dilation(wm, iterations=max(1, int(d["pia_wm_gap_um"] / px))) if wm.any() else np.zeros_like(wm)
     t_edge = cd.edge(tissue) & cortex & ~near_wm
     reach = ndimage.distance_transform_edt(~l1) * px if l1.any() else np.full(tissue.shape, np.inf)
-    pia = t_edge & (reach <= d["l1_reach_um"])
-    mid = midline(l1 & ~near_wm, core, px, d["mid_ratio"], d["mid_min_um"])
-    pia = keep_lines(pia | mid, d["pia_keep_frac"])
+    # pia borders the upper layers: at the nearest cortex pixel, L2/3 IT must
+    # make up at least upper_min of the excitatory neurons
+    if core.any():
+        _, (fi, fj) = ndimage.distance_transform_edt(~core, return_indices=True)
+        up = r["upper"][fi, fj] >= d["upper_min"]
+    else:
+        up = np.zeros_like(tissue)
+    pia = t_edge & (reach <= d["l1_reach_um"]) & up
+    mid = midline(l1 & ~near_wm, core, px, d["mid_ratio"], d["mid_min_um"], up)
+    if src in (2, 3):
+        pia = rule["pia"] & cortex
+    if src != 3:
+        pia = pia | mid
+    pia = keep_lines(pia, d["pia_keep_frac"])
     return dict(lo=r["lo"], shape=r["shape"], ij=r["ij"], tissue=tissue, wm=wm, cortex=cortex, wm_thr=np.nan,
                 pia=pia, wm_b=cortex & ndimage.binary_dilation(wm), px=px, dens_max=r["dens"].max(),
                 domains=lab, l1=l1, mid=mid)
