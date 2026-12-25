@@ -37,6 +37,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import time
 from pathlib import Path
@@ -56,7 +57,8 @@ MERFISH = Path("/tudelft.net/staff-umbrella/ScReNI/bsc-screni/data/seaad_spatial
                "SEAAD_MTG_MERFISH.2024-12-11.h5ad")
 OBS_COLS = ["Donor ID", "Section", "Class", "Subclass", "Depth from pia",
             "Normalized depth from pia", "Layer annotation", "Genes detected",
-            "Continuous Pseudo-progression Score"]
+            "Continuous Pseudo-progression Score", "Number of spots", "Supertype",
+            "Supertype confidence"]
 EXCIT = "Neuronal: Glutamatergic"
 UPPER = "L2/3 IT"
 OLIGO = "Oligodendrocyte"
@@ -288,7 +290,9 @@ def distance_ratio(g):
 def section_depth(cells: pd.DataFrame, px: float, p: dict):
     g = boundaries(cells, px, p)
     phi = laplace(g)
-    s_norm, s_thick, s_len = streamline_depth(phi, px)
+    # path budget in µm, not pixels, so finer grids are not cut short
+    s_norm, s_thick, s_len = streamline_depth(phi, px, max_steps=max(800, int(np.ceil(10000 / (0.5 * px)))))
+    curv = isoline_curvature(phi, px)
     d_pia, d_wm, ratio = distance_ratio(g)
     i, j = g["ij"][:, 0], g["ij"][:, 1]
     in_wm = g["wm"][i, j]
@@ -302,11 +306,30 @@ def section_depth(cells: pd.DataFrame, px: float, p: dict):
     out["thickness_um"] = (d_pia + d_wm)[i, j] if ratio is not None else np.nan
     out.loc[in_wm, "thickness_um"] = np.nan
     out["in_wm"] = in_wm
+    out["curvature_per_mm"] = np.where(in_wm, np.nan, curv[i, j])
     info = dict(px=px, wm_thr=g["wm_thr"], tissue_mm2=g["tissue"].sum() * px * px / 1e6,
                 wm_mm2=g["wm"].sum() * px * px / 1e6,
                 pia_mm=g["pia"].sum() * px / 1e3, wm_border_mm=g["wm_b"].sum() * px / 1e3,
                 frac_cells_with_laplace=float(np.isfinite(out["depth_laplace"]).mean()))
     return out, info, g, phi
+
+
+def isoline_curvature(phi, px, smooth_px=None):
+    """Curvature of the depth lines (1/mm): divergence of the unit gradient
+    of a lightly smoothed phi. Near 0 in straight cortex; large where the
+    layers bend (gyral crowns, sulcal fundi). NaN off the domain."""
+    dom = np.isfinite(phi)
+    if not dom.any():
+        return np.full(phi.shape, np.nan)
+    _, (ni, nj) = ndimage.distance_transform_edt(~dom, return_indices=True)
+    f = ndimage.gaussian_filter(phi[ni, nj], smooth_px or max(1.0, 100.0 / px))
+    gi, gj = np.gradient(f)
+    n = np.hypot(gi, gj)
+    n[n < 1e-12] = np.nan
+    k = np.gradient(gi / n, axis=0) + np.gradient(gj / n, axis=1)
+    k = k / (px / 1000.0)
+    k[~dom] = np.nan
+    return k
 
 
 def iso_fit(x, y, bins=40):
@@ -394,18 +417,28 @@ def main():
     ap.add_argument("--every", type=int, default=1, help="take every n-th section (pilot)")
     ap.add_argument("--px", type=float, default=25.0)
     ap.add_argument("--plots", action="store_true", help="save a PNG per section")
+    ap.add_argument("--set", nargs="*", default=[], metavar="KEY=VALUE",
+                    help="override a DEFAULTS parameter, e.g. wm_ex_frac=0.1 (sensitivity runs)")
     ap.add_argument("--primary", choices=["distance", "laplace"], default="laplace",
                     help="method copied into depth_norm (the other stays as a robustness column)")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
+    params = dict(DEFAULTS)
+    for kv in args.set:
+        k, v = kv.split("=", 1)
+        if k not in params:
+            raise SystemExit(f"unknown parameter {k}; known: {sorted(params)}")
+        params[k] = float(v)
+    log.info("parameters: px=%s %s", args.px, params)
+    (args.out / "params.json").write_text(json.dumps(dict(px=args.px, **params), indent=2))
     cells = load_cells(args.merfish)
     secs = args.sections or sorted(cells["Section"].unique())[::args.every]
     rows, parts = [], []
     for s in secs:
         t0 = time.time()
         c = cells[cells["Section"] == s]
-        dep, info, g, phi = section_depth(c, args.px, DEFAULTS)
+        dep, info, g, phi = section_depth(c, args.px, params)
         info.update(agreement(c, dep))
         info.update(section=s, donor=c["Donor ID"].iloc[0], n_cells=len(c),
                     seconds=round(time.time() - t0, 1))
@@ -417,7 +450,8 @@ def main():
             plot_section(c, dep, g, phi, args.out / "plots" / f"{s}.png")
     allc = pd.concat(parts)
     allc = allc.join(cells[["x", "y", "Donor ID", "Subclass", "Layer annotation", "Depth from pia",
-                            "Normalized depth from pia", "Continuous Pseudo-progression Score"]])
+                            "Normalized depth from pia", "Continuous Pseudo-progression Score",
+                            "Number of spots", "Supertype", "Supertype confidence"]])
     secdf = pd.DataFrame(rows)
     allc = add_depth_norm(allc, args.primary)
     secdf["depth_source"] = secdf["section"].map(allc.groupby("section")["depth_source"].agg(

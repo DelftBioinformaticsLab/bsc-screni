@@ -56,7 +56,8 @@ def main():
     out = args.out or args.run
     out.mkdir(parents=True, exist_ok=True)
 
-    c = pd.read_csv(args.run / "cells.csv.gz", usecols=COLS)
+    head = pd.read_csv(args.run / "cells.csv.gz", nrows=0).columns
+    c = pd.read_csv(args.run / "cells.csv.gz", usecols=[x for x in COLS + ["curvature_per_mm"] if x in head])
     # cortex cells only: WM cells are 1 under both methods and would inflate agreement
     cortex = (c["depth_laplace"] < 1) | (c["depth_distance"] < 1)
     cx = c[cortex]
@@ -117,6 +118,49 @@ def main():
     res["outside_strip_iqr_laplace_minus_distance"] = {
         "n_section_subclass": int(len(diffs)), "median": float(np.median(diffs)),
         "share_laplace_tighter": float((diffs < 0).mean())}
+
+    # Paired per section: strip error Laplace minus equidistant, bootstrap CI over sections
+    s2 = c[c["Layer annotation"].isin(LAYERS)].dropna(subset=["depth_laplace", "depth_distance", "Normalized depth from pia"])
+    t = s2["Normalized depth from pia"]
+    per = pd.DataFrame({"lap": (s2["depth_laplace"] - t).abs(), "dist": (s2["depth_distance"] - t).abs(),
+                        "section": s2["section"]}).groupby("section").median()
+    dd = (per["lap"] - per["dist"]).to_numpy()
+    rngb = np.random.default_rng(0)
+    boot = np.array([np.median(rngb.choice(dd, len(dd))) for _ in range(2000)])
+    res["paired_strip_mae_laplace_minus_distance"] = {
+        "n_sections": int(len(dd)), "median": float(np.median(dd)),
+        "ci95": [float(np.quantile(boot, 0.025)), float(np.quantile(boot, 0.975))],
+        "share_sections_laplace_better": float((dd < 0).mean())}
+
+    # Independent order check: subclasses NOT used to find the borders
+    # (inhibitory and non-oligodendrocyte glia), cortex cells only.
+    indep = ["Lamp5", "Lamp5 Lhx6", "Sncg", "Vip", "Pax6", "Chandelier", "Pvalb", "Sst", "Sst Chodl",
+             "Astrocyte", "Microglia-PVM", "OPC", "Endothelial", "VLMC"]
+    sc = s2[s2["Subclass"].isin(indep)]
+    ours = sc.groupby("Subclass")["depth_laplace"].median()
+    theirs = sc.groupby("Subclass")["Normalized depth from pia"].median()
+    ok = ours.index.intersection(theirs.index)
+    res["independent_order"] = {"subclasses": int(len(ok)),
+                                "spearman_ours_vs_seaad_medians": float(spearmanr(ours[ok], theirs[ok])[0]),
+                                "medians_ours": {k: round(float(v), 3) for k, v in ours[ok].items()},
+                                "medians_seaad": {k: round(float(v), 3) for k, v in theirs[ok].items()}}
+    pairs = [("Vip", "Pvalb"), ("Lamp5", "Pvalb"), ("Sncg", "Pvalb"), ("Vip", "Sst"), ("Sncg", "Sst"),
+             ("Astrocyte", "Oligodendrocyte")]
+    cxx = cx[cx["depth_laplace"] < 1]
+    secmed = cxx.groupby(["section", "Subclass"])["depth_laplace"].median().unstack()
+    res["independent_pairs_share_sections_correct"] = {
+        f"{a_} above {b_}": float((secmed[a_] < secmed[b_]).mean()) for a_, b_ in pairs
+        if a_ in secmed and b_ in secmed}
+
+    # Curvature (Bok): excitatory subclass depth IQR by |curvature| tertile
+    if "curvature_per_mm" in cx:
+        ex = cx[cx["Subclass"].isin(EXC) & cx["curvature_per_mm"].notna()].copy()
+        ex["k"] = pd.qcut(ex["curvature_per_mm"].abs(), 3, labels=["low", "mid", "high"])
+        q = lambda v: float(np.subtract(*np.nanquantile(v, [0.75, 0.25])))
+        res["curvature_tertiles_abs_per_mm"] = [float(x) for x in ex["curvature_per_mm"].abs().quantile([1/3, 2/3])]
+        res["exc_iqr_by_curvature"] = {m: {k: float(np.median([q(g[m]) for _, g in d.groupby(["section", "Subclass"]) if g[m].notna().sum() >= 20]))
+                                           for k, d in ex.groupby("k", observed=True)}
+                                       for m in ("depth_laplace", "depth_distance")}
     (out / "compare_methods.json").write_text(json.dumps(res, indent=2))
     print(json.dumps(res, indent=2))
 

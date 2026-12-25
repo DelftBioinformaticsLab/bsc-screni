@@ -1,0 +1,18 @@
+# name	px	--set overrides (one change from the baseline per row)
+base	25	
+exfrac_0.025	25	wm_ex_frac=0.025
+exfrac_0.10	25	wm_ex_frac=0.10
+exdens_0.05	25	wm_ex_dens_rel=0.05
+exdens_0.20	25	wm_ex_dens_rel=0.20
+mix_50	25	mix_sigma_um=50
+mix_200	25	mix_sigma_um=200
+thrmin_0.2	25	wm_thr_min=0.2
+thrmin_none	25	wm_thr_min=0 wm_thr_max=1
+px_10	10	
+px_5	5	
+piagap_30	25	pia_l1_min_um=30
+piagap_120	25	pia_l1_min_um=120
+piarad_200	25	pia_upper_radius_um=200
+piarad_600	25	pia_upper_radius_um=600
+piawm_150	25	pia_wm_gap_um=150
+piawm_600	25	pia_wm_gap_um=600
