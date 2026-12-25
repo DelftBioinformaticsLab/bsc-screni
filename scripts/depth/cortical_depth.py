@@ -431,12 +431,16 @@ def agreement(cells: pd.DataFrame, dep: pd.DataFrame, seed: int = 0) -> dict:
     return res
 
 
+# v7 (2026-12-25): wm_ex_dens_rel 0.1 -> 0.2 and pia_l1_min_um 60 -> 120 chosen
+# on the tune donors of the sensitivity run (test-donor strip error 0.054 ->
+# 0.035); sulcus_pia and pia_upper_k on after Duco's review of all sections
+# (pia missing in sulci and along frayed layer 1).
 DEFAULTS = dict(sigma_um=40, tissue_frac=0.08, mix_sigma_um=100, wm_oligo_frac=0.5,
-                wm_ex_frac=0.05, wm_ex_dens_rel=0.1, wm_thr_min=0.3, wm_thr_max=0.7,
-                wm_min_area_um2=0.2e6, pia_wm_gap_um=300, pia_l1_min_um=60,
+                wm_ex_frac=0.05, wm_ex_dens_rel=0.2, wm_thr_min=0.3, wm_thr_max=0.7,
+                wm_min_area_um2=0.2e6, pia_wm_gap_um=300, pia_l1_min_um=120,
                 pia_upper_radius_um=400, pia_upper_frac=0.5,
-                pia_keep_frac=0.15, sulcus_pia=0, sulcus_min_area_um2=0.05e6,
-                sulcus_max_outside=0.3, pia_upper_k=0)
+                pia_keep_frac=0.15, sulcus_pia=1, sulcus_min_area_um2=0.05e6,
+                sulcus_max_outside=0.3, pia_upper_k=20)
 
 
 def main():

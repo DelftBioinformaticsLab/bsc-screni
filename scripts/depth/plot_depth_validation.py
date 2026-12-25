@@ -225,7 +225,7 @@ def fig_sections(cells: pd.DataFrame, col: str, n: int, seed: int, path: Path, n
     plt.close(fig)
 
 
-def fig_all_sections_neurons(cells: pd.DataFrame, col: str, seed: int, out: Path):
+def fig_all_sections_neurons(cells: pd.DataFrame, col: str, seed: int, out: Path, numbering: Path | None = None):
     """Figure 2b for every section with a depth: one page per section in
     neurons_all_sections.pdf and one PNG each in neurons_all_sections/.
     Sections are numbered 01, 02, ... in sorted order; no ids are shown."""
@@ -238,14 +238,24 @@ def fig_all_sections_neurons(cells: pd.DataFrame, col: str, seed: int, out: Path
     colour = {s: cmap(i % 20) for i, s in enumerate(order)}
     rng = np.random.default_rng(seed)
     secs = sorted(nok["section"].unique())
+    labels = {sec: f"{k:02d}" for k, sec in enumerate(secs, start=1)}
+    if numbering is not None:
+        # keep the numbers of an earlier review; sections new in this run follow on
+        old = pd.read_csv(numbering / "cells.csv.gz", usecols=["section", "Subclass", col])
+        old_secs = sorted(old.loc[old["Subclass"].isin(EXC + INH) & old[col].notna(), "section"].unique())
+        labels = {sec: f"{k:02d}" for k, sec in enumerate(old_secs, start=1)}
+        for sec in secs:
+            if sec not in labels:
+                labels[sec] = f"{len(labels) + 1:02d} (new)"
+        secs = sorted(secs, key=lambda x: int(labels[x][:2]))
     pdir = out / "neurons_all_sections"
     pdir.mkdir(parents=True, exist_ok=True)
     with PdfPages(out / "neurons_all_sections.pdf") as pdf:
         for k, sec in enumerate(secs, start=1):
-            lab = f"{k:02d}"
+            lab = labels[sec]
             fig, ax = plt.subplots(1, 3, figsize=(20, 6.6), gridspec_kw={"width_ratios": [1.1, 0.8, 1.3]})
             draw_section_row(fig, ax, nok[nok["section"] == sec], col, lab, "neurons", order, colour, edges, rng)
-            fig.suptitle(f"Section {lab} of {len(secs)}: neuronal subclasses along depth ({col}); "
+            fig.suptitle(f"Section {lab}: neuronal subclasses along depth ({col}); "
                          "dashed = layer edges", y=1.0)
             fig.tight_layout()
             pdf.savefig(fig, dpi=110)
@@ -340,6 +350,7 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--all-sections", action="store_true", help="also figure 2b for every section (PDF + PNGs)")
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--numbering-run", type=Path, help="keep section numbers of this earlier run (review numbers)")
     a = ap.parse_args()
     out = a.out or a.run / "validation_plots"
     out.mkdir(parents=True, exist_ok=True)
@@ -353,7 +364,7 @@ def main():
     fig_sections(cells, a.col, a.n_sections, a.seed, out / "depth_sections.png")
     fig_sections(cells, a.col, a.n_sections, a.seed, out / "depth_sections_neurons.png", neurons=True)
     if a.all_sections:
-        print("all-sections pages:", fig_all_sections_neurons(cells, a.col, a.seed, out))
+        print("all-sections pages:", fig_all_sections_neurons(cells, a.col, a.seed, out, a.numbering_run))
     print("wrote", out)
 
 
