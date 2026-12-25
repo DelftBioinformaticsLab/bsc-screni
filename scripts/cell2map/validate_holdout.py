@@ -58,6 +58,16 @@ def evaluate(method: str, query: ad.AnnData, ref: ad.AnnData, args, device: str)
     ref = mp.stack_sections(ref)
     M, secs = mp.run_method(method, q, ref, k_sp=args.k_sp, epochs=args.epochs_cell2map,
                             epochs_tangram=args.epochs_tangram, seed=args.seed, device=device)
+    if getattr(args, "topk", 0) and method == "cell2map":
+        # the K most likely reference cells per held-out cell, to compare an
+        # argmax depth with a probability-weighted (expected) depth later
+        idx, pk = mp.topk(M, args.topk)
+        cells = ref.obs_names.to_numpy().astype(str)[idx]
+        if idx.shape[1] < args.topk:
+            pad = args.topk - idx.shape[1]
+            cells = np.pad(cells, ((0, 0), (0, pad)), constant_values="")
+            pk = np.pad(pk, ((0, 0), (0, pad)))
+        args._topk.append((q.obs_names.to_numpy().astype(str), cells, pk.astype(np.float32)))
     out = mp.readout(M, q, ref, [d.SECTION, d.SUBCLASS, DEPTH])
     hit = out["mapped_section"].to_numpy() == true_sec
     out2 = mp.readout(M, q, ref, [d.SECTION], section_by="mass")
@@ -148,7 +158,11 @@ def main() -> None:
     p.add_argument("--epochs-cell2map", type=int, default=1500)
     p.add_argument("--epochs-tangram", type=int, default=1000)
     p.add_argument("--k-sp", type=int, default=7)
+    p.add_argument("--topk", type=int, default=0,
+                   help="Also save the K most likely reference cells per held-out cell "
+                        "(Cell2Map, donor scope) to <out>/<donor>_topk.npz")
     args = p.parse_args()
+    args._topk = []
     args.donor = args.donor or (args.inputs / "donors.txt").read_text().split()[args.donor_index]
     args.out.mkdir(parents=True, exist_ok=True)
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -182,6 +196,11 @@ def main() -> None:
                 r["method"], r["scope"], r["subclass"] = method, scope, sub
                 frames.append(r)
             logger.info("  %-22s %-9s done (%d held out)", sub, method, int(held.sum()))
+    if args._topk:
+        np.savez_compressed(args.out / f"{args.donor}_topk.npz",
+                            merfish_cell=np.concatenate([t[0] for t in args._topk]),
+                            cell=np.concatenate([t[1] for t in args._topk]),
+                            p=np.concatenate([t[2] for t in args._topk]))
     cells = pd.concat(frames)
     cells.index.name = "merfish_cell"
     cells.to_csv(args.out / f"{args.donor}_cells.csv")
