@@ -162,6 +162,45 @@ def fig_error(cells: pd.DataFrame, vdir: Path | None, col: str, path: Path):
     plt.close(fig)
 
 
+def subclass_order(ok: pd.DataFrame, col: str, neurons: bool) -> list:
+    if neurons:
+        present = set(ok["Subclass"])
+        inh = ok[ok["Subclass"].isin(INH)].groupby("Subclass")[col].median().sort_values().index.tolist()
+        return [s for s in EXC if s in present] + inh
+    return ok.groupby("Subclass")[col].median().sort_values().index.tolist()
+
+
+def draw_section_row(fig, ax, c: pd.DataFrame, col: str, lab: str, what: str, order: list,
+                     colour: dict, edges: list, rng):
+    """One section: tissue coloured by depth, depth histogram, per-subclass strip."""
+    sc = ax[0].scatter(c["y"], c["x"], c=c[col], s=0.6, cmap="viridis", vmin=0, vmax=1, rasterized=True)
+    ax[0].invert_yaxis()
+    ax[0].set_aspect("equal")
+    ax[0].set_xticks([])
+    ax[0].set_yticks([])
+    ax[0].set_title(f"Section {lab}: {what} coloured by depth (n={len(c):,})")
+    fig.colorbar(sc, ax=ax[0], fraction=0.04, label="depth (0 pia, 1 WM)")
+    ax[1].hist(c[col], bins=50, range=(0, 1), orientation="horizontal", color="0.45")
+    ax[1].set_ylim(1, 0)
+    ax[1].set_ylabel("depth")
+    ax[1].set_xlabel("cells")
+    ax[1].set_title(f"Section {lab}: all {what}")
+    here = [s for s in order if (c["Subclass"] == s).sum() >= 5]
+    for i, s in enumerate(here):
+        d = c.loc[c["Subclass"] == s, col].to_numpy()
+        jit = i + rng.uniform(-0.35, 0.35, len(d))
+        ax[2].scatter(jit, d, s=1.2, color=colour[s], alpha=0.5, rasterized=True)
+        ax[2].plot([i - 0.4, i + 0.4], [np.median(d)] * 2, color="k", lw=1.2)
+    ax[2].set_xticks(range(len(here)))
+    ax[2].set_xticklabels(here, rotation=60, ha="right", fontsize=7)
+    ax[2].set_ylim(1, 0)
+    ax[2].set_ylabel("depth")
+    ax[2].set_title(f"Section {lab}: per subclass (black = median)")
+    for a_ in (ax[1], ax[2]):
+        for e in edges:
+            a_.axhline(e, color="0.3", ls="--", lw=0.7)
+
+
 def fig_sections(cells: pd.DataFrame, col: str, n: int, seed: int, path: Path, neurons: bool = False):
     """neurons=True: only neuronal subclasses, excitatory in layer order then
     inhibitory by pooled median depth; same sections as with neurons=False."""
@@ -172,51 +211,47 @@ def fig_sections(cells: pd.DataFrame, col: str, n: int, seed: int, path: Path, n
     what = "neurons" if neurons else "cells"
     if neurons:
         ok = ok[ok["Subclass"].isin(EXC + INH)]
-        present = set(ok["Subclass"])
-        inh = ok[ok["Subclass"].isin(INH)].groupby("Subclass")[col].median().sort_values().index.tolist()
-        order = [s for s in EXC if s in present] + inh
-    else:
-        order = ok.groupby("Subclass")[col].median().sort_values().index.tolist()
+    order = subclass_order(ok, col, neurons)
     cmap = plt.get_cmap("tab20")
     colour = {s: cmap(i % 20) for i, s in enumerate(order)}
-
     fig, ax = plt.subplots(len(pick), 3, figsize=(20, 6.2 * len(pick)),
                            gridspec_kw={"width_ratios": [1.1, 0.8, 1.3]}, squeeze=False)
     for r, sec in enumerate(pick):
-        c = ok[ok["section"] == sec]
-        lab = chr(ord("A") + r)
-        sc = ax[r, 0].scatter(c["y"], c["x"], c=c[col], s=0.6, cmap="viridis", vmin=0, vmax=1, rasterized=True)
-        ax[r, 0].invert_yaxis()
-        ax[r, 0].set_aspect("equal")
-        ax[r, 0].set_xticks([])
-        ax[r, 0].set_yticks([])
-        ax[r, 0].set_title(f"Section {lab}: {what} coloured by depth (n={len(c):,})")
-        fig.colorbar(sc, ax=ax[r, 0], fraction=0.04, label="depth (0 pia, 1 WM)")
-
-        ax[r, 1].hist(c[col], bins=50, range=(0, 1), orientation="horizontal", color="0.45")
-        ax[r, 1].set_ylim(1, 0)
-        ax[r, 1].set_ylabel("depth")
-        ax[r, 1].set_xlabel("cells")
-        ax[r, 1].set_title(f"Section {lab}: all {what}")
-
-        here = [s for s in order if (c["Subclass"] == s).sum() >= 5]
-        for i, s in enumerate(here):
-            d = c.loc[c["Subclass"] == s, col].to_numpy()
-            jit = i + rng.uniform(-0.35, 0.35, len(d))
-            ax[r, 2].scatter(jit, d, s=1.2, color=colour[s], alpha=0.5, rasterized=True)
-            ax[r, 2].plot([i - 0.4, i + 0.4], [np.median(d)] * 2, color="k", lw=1.2)
-        ax[r, 2].set_xticks(range(len(here)))
-        ax[r, 2].set_xticklabels(here, rotation=60, ha="right", fontsize=7)
-        ax[r, 2].set_ylim(1, 0)
-        ax[r, 2].set_ylabel("depth")
-        ax[r, 2].set_title(f"Section {lab}: per subclass (black = median)")
-        for a in (ax[r, 1], ax[r, 2]):
-            for e in edges:
-                a.axhline(e, color="0.3", ls="--", lw=0.7)
+        draw_section_row(fig, ax[r], ok[ok["section"] == sec], col, chr(ord("A") + r), what, order,
+                         colour, edges, rng)
     fig.suptitle(f"Cortical depth ({col}); dashed = layer edges from SEA-AD layer medians", y=1.0)
     fig.tight_layout()
     fig.savefig(path, dpi=110)
     plt.close(fig)
+
+
+def fig_all_sections_neurons(cells: pd.DataFrame, col: str, seed: int, out: Path):
+    """Figure 2b for every section with a depth: one page per section in
+    neurons_all_sections.pdf and one PNG each in neurons_all_sections/.
+    Sections are numbered 01, 02, ... in sorted order; no ids are shown."""
+    from matplotlib.backends.backend_pdf import PdfPages
+    ok = cells[cells[col].notna()]
+    edges = layer_edges(ok, col)
+    nok = ok[ok["Subclass"].isin(EXC + INH)]
+    order = subclass_order(nok, col, True)
+    cmap = plt.get_cmap("tab20")
+    colour = {s: cmap(i % 20) for i, s in enumerate(order)}
+    rng = np.random.default_rng(seed)
+    secs = sorted(nok["section"].unique())
+    pdir = out / "neurons_all_sections"
+    pdir.mkdir(parents=True, exist_ok=True)
+    with PdfPages(out / "neurons_all_sections.pdf") as pdf:
+        for k, sec in enumerate(secs, start=1):
+            lab = f"{k:02d}"
+            fig, ax = plt.subplots(1, 3, figsize=(20, 6.6), gridspec_kw={"width_ratios": [1.1, 0.8, 1.3]})
+            draw_section_row(fig, ax, nok[nok["section"] == sec], col, lab, "neurons", order, colour, edges, rng)
+            fig.suptitle(f"Section {lab} of {len(secs)}: neuronal subclasses along depth ({col}); "
+                         "dashed = layer edges", y=1.0)
+            fig.tight_layout()
+            pdf.savefig(fig, dpi=110)
+            fig.savefig(pdir / f"section_{lab}.png", dpi=100)
+            plt.close(fig)
+    return len(secs)
 
 
 def pick_sections(ok: pd.DataFrame, n: int, seed: int) -> list:
@@ -303,6 +338,7 @@ def main():
     ap.add_argument("--col", default="depth_norm")
     ap.add_argument("--n-sections", type=int, default=4)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--all-sections", action="store_true", help="also figure 2b for every section (PDF + PNGs)")
     ap.add_argument("--out", type=Path)
     a = ap.parse_args()
     out = a.out or a.run / "validation_plots"
@@ -316,6 +352,8 @@ def main():
     fig_neuron_heatmap(cells, a.col, a.n_sections, a.seed, out / "depth_heatmap_neurons.png")
     fig_sections(cells, a.col, a.n_sections, a.seed, out / "depth_sections.png")
     fig_sections(cells, a.col, a.n_sections, a.seed, out / "depth_sections_neurons.png", neurons=True)
+    if a.all_sections:
+        print("all-sections pages:", fig_all_sections_neurons(cells, a.col, a.seed, out))
     print("wrote", out)
 
 
