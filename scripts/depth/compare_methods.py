@@ -27,7 +27,8 @@ import pandas as pd
 from scipy.stats import spearmanr
 
 LAYERS = ["L1", "L2/3", "L4", "L5", "L6"]
-COLS = ["section", "depth_laplace", "depth_laplace_phi", "depth_distance", "depth_um", "Layer annotation",
+EXC = ["L2/3 IT", "L4 IT", "L5 IT", "L6 IT", "L6 CT", "L6b"]
+COLS = ["section", "Subclass", "depth_laplace", "depth_laplace_phi", "depth_distance", "depth_um", "Layer annotation",
         "Normalized depth from pia", "Depth from pia"]
 
 
@@ -90,6 +91,32 @@ def main():
                        ("laplace", "depth_laplace")]
     }
 
+    # Laminar sharpness inside vs outside SEA-AD's strip (the strip was picked
+    # for minimal curvature, so it cannot show where the methods differ):
+    # per section and excitatory subclass the IQR of depth, then the median
+    # over sections. A depth that follows the layers keeps each subclass
+    # tight, also in curved tissue outside the strip.
+    cx2 = cx.assign(in_strip=cx["Layer annotation"].isin(LAYERS))
+    sharp = {}
+    for col, name in [("depth_laplace", "laplace"), ("depth_distance", "distance")]:
+        sharp[name] = {}
+        for where, d in [("in_strip", cx2[cx2["in_strip"]]), ("outside_strip", cx2[~cx2["in_strip"]])]:
+            iqr = d[d["Subclass"].isin(EXC)].groupby(["section", "Subclass"])[col].agg(
+                lambda v: float(np.subtract(*np.nanquantile(v, [0.75, 0.25]))) if v.notna().sum() >= 20 else np.nan)
+            sharp[name][where] = {sc: float(iqr.xs(sc, level="Subclass").median())
+                                  for sc in EXC if sc in iqr.index.get_level_values("Subclass")}
+    res["subclass_iqr_median_over_sections"] = sharp
+    # paired per section: outside-strip IQR, Laplace minus equidistant (negative = Laplace tighter)
+    diffs = []
+    d = cx2[~cx2["in_strip"] & cx2["Subclass"].isin(EXC)]
+    for _, g in d.groupby(["section", "Subclass"]):
+        if g["depth_laplace"].notna().sum() >= 20 and g["depth_distance"].notna().sum() >= 20:
+            q = lambda v: np.subtract(*np.nanquantile(v, [0.75, 0.25]))
+            diffs.append(q(g["depth_laplace"]) - q(g["depth_distance"]))
+    diffs = np.array(diffs)
+    res["outside_strip_iqr_laplace_minus_distance"] = {
+        "n_section_subclass": int(len(diffs)), "median": float(np.median(diffs)),
+        "share_laplace_tighter": float((diffs < 0).mean())}
     (out / "compare_methods.json").write_text(json.dumps(res, indent=2))
     print(json.dumps(res, indent=2))
 
