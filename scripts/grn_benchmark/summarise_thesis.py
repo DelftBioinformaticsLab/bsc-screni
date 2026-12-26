@@ -1,5 +1,6 @@
 """Pooled numbers for the thesis rerun: out-of-bag R2 per condition, and edge variance against ChIP-Atlas precision."""
 import sys
+import warnings
 from pathlib import Path
 
 import anndata as ad
@@ -7,6 +8,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import rankdata, spearmanr
 
+warnings.filterwarnings("ignore", "Mean of empty")
 D = Path(sys.argv[1])
 P = Path("/tudelft.net/staff-umbrella/ScReNI/bsc-screni/data")
 
@@ -18,7 +20,7 @@ def read(data, cond, seed, net=False):
     return {k: np.concatenate([q[k] for q in z])[o] for k in ["oob", "size", "distinct"] + (["net"] if net else [])}
 
 
-print("== out-of-bag R2")
+print("== out-of-bag R2", flush=True)
 for data in ("seaad", "retina"):
     for c in ("published", "fixed", "published_null", "fixed_null"):
         if not list(D.glob(f"{data}_{c}_s42_*.npz")):
@@ -31,9 +33,11 @@ for data in ("seaad", "retina"):
 
 if not list(D.glob("retina_published_s4330_*.npz")):
     sys.exit()
-genes = np.array(ad.read_h5ad(P / "processed/retinal_rna_sub.h5ad", backed="r").var_names)
-ct = pd.read_csv(P / "paper/reference/mmp9.TSV.5kb_TF_target.df.txt", sep="\t")
-ct = ct[ct["TF"].isin(genes) & ct["Target_genes"].isin(genes)]
+genes = np.array(ad.read_h5ad(P.parents[1] / "mgusu/bsc-screni/data/processed/retinal_rna_sub.h5ad").var_names)
+keep = set(genes)
+ct = pd.concat([c[c["TF"].isin(keep) & c["Target_genes"].isin(keep)] for c in pd.read_csv(    # large file, so in chunks
+    P / "paper/reference/mmp9.TSV.5kb_TF_target.df.txt", sep="\t", chunksize=2_000_000)])
+assert len(ct) == 5896, len(ct)      # the number in the thesis notebook
 ix = {g: i for i, g in enumerate(genes)}
 right = np.zeros((len(genes),) * 2, bool)       # rows regulators, columns targets, as in the weight matrix
 right[ct["TF"].map(ix), ct["Target_genes"].map(ix)] = True

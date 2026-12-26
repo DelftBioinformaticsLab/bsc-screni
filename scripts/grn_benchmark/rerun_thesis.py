@@ -17,6 +17,7 @@ import scipy.sparse as sp
 from joblib import Parallel, delayed
 
 P = Path("/tudelft.net/staff-umbrella/ScReNI/bsc-screni/data/processed")
+RETINA = Path("/tudelft.net/staff-umbrella/ScReNI/mgusu/bsc-screni/data/processed")
 
 
 def load(name):
@@ -24,7 +25,9 @@ def load(name):
         rna, base = ad.read_h5ad(P / "seaad/seaad_paired_rna_sub42.h5ad"), str(P / "seaad/seaad_paired_sub42")
         knn = np.asarray(rna.uns["knn_indices"])
     else:
-        rna, base = ad.read_h5ad(P / "retinal_rna_sub.h5ad"), str(P / "retinal")
+        # the shared file was replaced on 2026-06-19 by a 1,709-gene version; this copy still has the thesis' 500 genes
+        rna, base = ad.read_h5ad(RETINA / "retinal_rna_sub.h5ad"), str(RETINA / "retinal")
+        assert rna.n_vars == 500
         knn = np.load(base + "_knn_indices.npy")
     x = (rna.X.toarray() if sp.issparse(rna.X) else np.asarray(rna.X)).T.astype(float)
     peaks = pd.unique(pd.read_csv(base + "_triplets.csv")["peak"])
