@@ -49,8 +49,8 @@ def main():
         m = np.vstack([np.histogram(d.loc[d["Supertype"] == s, "depth_norm_expected"], bins)[0] for s in rows.index]).astype(float)
         return m / m.sum(axis=1, keepdims=True)
 
-    fig = plt.figure(figsize=(20, 11))
-    gs = fig.add_gridspec(1, 3, width_ratios=[1, 1, 1.05], wspace=0.55)
+    fig = plt.figure(figsize=(24, 11))
+    gs = fig.add_gridspec(1, 3, width_ratios=[1, 1, 1.05], wspace=1.0)
     vmax = max(mat(best).max(), mat(worst).max())
     for k, (rows, title) in enumerate(((best, f"{a.top} most reliable supertypes"), (worst, f"{a.top} least reliable supertypes"))):
         ax = fig.add_subplot(gs[0, k])
