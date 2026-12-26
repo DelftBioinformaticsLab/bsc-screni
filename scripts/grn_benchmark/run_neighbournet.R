@@ -1,0 +1,20 @@
+# NeighbourNet (authors' package) on one simulation. Rscript run_neighbournet.R <sim> <true|observed> <k> <out.bin>
+suppressPackageStartupMessages({library(Seurat); library(NeighbourNet)})
+a <- commandArgs(trailingOnly = TRUE)
+x <- as.matrix(read.table(file.path(a[1], paste0(a[2], ".tsv")), sep = "\t"))
+dimnames(x) <- list(paste0("g", seq_len(nrow(x))), paste0("c", seq_len(ncol(x))))
+reg <- scan(file.path(a[1], "regulators.tsv"), quiet = TRUE); cells <- scan(file.path(a[1], "scored_cells.tsv"), quiet = TRUE)
+t0 <- Sys.time()
+o <- CreateSeuratObject(as(x, "dgCMatrix")); o <- NormalizeData(o, verbose = FALSE)
+o <- prepare.seurat(o, genes = rownames(x), npcs = min(100, nrow(x) - 1))
+npc <- ncol(Misc(o, "NNet.setting")$pcs)
+o <- prepare.graph(o, knn = as.integer(a[3]))
+p <- paste0("g", reg)
+o <- prepare.reg(o, responses = rownames(x), predictors = p, cells = cells)
+o <- run.nn.reg(o, responses = rownames(x), predictors = p, k = min(as.integer(a[3]), 100))
+sec <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
+e <- Misc(o, "NNet.mod")$effect                      # response x gene x cell
+w <- array(0, c(length(reg), nrow(x), length(cells)))
+w[, match(dimnames(e)[[1]], rownames(x)), ] <- aperm(e[, p, , drop = FALSE], c(2, 1, 3))
+con <- file(a[4], "wb"); writeBin(as.numeric(w), con, size = 4); close(con)   # regulators fastest, then genes, cells
+writeLines(as.character(c(sec, npc)), paste0(a[4], ".info"))
