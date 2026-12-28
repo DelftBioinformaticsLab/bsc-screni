@@ -23,10 +23,16 @@ from plot_depth_validation import EXC, INH  # noqa: E402
 CPS = "Continuous Pseudo-progression Score"
 
 
-def review_numbers(numbering_run: Path, col: str) -> dict:
+def review_numbers(numbering_run: Path, col: str, secs_now) -> dict:
+    """Review numbers as in plot_depth_validation: sections of the numbering run
+    in sorted order, then sections new since then numbered on (67, 68, ...)."""
     old = pd.read_csv(numbering_run / "cells.csv.gz", usecols=["section", "Subclass", col])
     secs = sorted(old.loc[old["Subclass"].isin(EXC + INH) & old[col].notna(), "section"].unique())
-    return {s: f"{k:02d}" for k, s in enumerate(secs, start=1)}
+    lab = {s: f"{k:02d}" for k, s in enumerate(secs, start=1)}
+    for s in sorted(secs_now):
+        if s not in lab:
+            lab[s] = f"{len(lab) + 1:02d}"
+    return lab
 
 
 def main():
@@ -48,8 +54,8 @@ def main():
                       "q75": g[a.col].quantile(0.75), "n": g.size(), "cps": g[CPS].first()})
     s = s[s["n"] >= a.min_cells].dropna()
     s["iqr"] = s["q75"] - s["q25"]
-    lab = review_numbers(a.numbering_run, a.col)
-    s["label"] = [lab.get(x, "new") for x in s.index]
+    lab = review_numbers(a.numbering_run, a.col, c["section"].unique())
+    s["label"] = [lab[x] for x in s.index]
     rho, p = spearmanr(s["cps"], s["iqr"])
     rho_m, p_m = spearmanr(s["cps"], s["q50"])
 
