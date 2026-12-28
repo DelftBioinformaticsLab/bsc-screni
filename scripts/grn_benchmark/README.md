@@ -23,3 +23,19 @@ Secondary: early precision ratio, whether the weight follows the true change acr
 | neighbournet | the authors' R package (regulators as predictors) |
 
 kNN cells come from PCA on log-normalised counts and are shared by all knn/kscreni rows; NeighbourNet builds its own.
+
+## Signed forest (added 2026-12-26, after the first scores)
+`signed_forest.py` is a compiled forest (numba, parallel over cells) whose split gain carries the direction of the split,
+so weights can be negative. `test_signed_forest.py` checks it against scikit-learn. `run_signed_forest.py` compares trees,
+leaf size, depth, split type and k; `sum_forest.py` summarises. AUPRC ratio after averaging over cells, wide, observed counts, 3 seeds:
+
+| method | k=50 | k=200 |
+|---|---|---|
+| correlation | 1.32 | 2.38 |
+| signed forest, 500 trees, leaf 5 | 1.26 | 2.01 |
+| ridge | 1.25 | 1.86 |
+| unsigned forest, 500 trees, leaf 1 | 1.06 | 1.25 |
+
+100, 500 and 2,000 trees score the same. `sign_check.py`: about half of the true repressors still get a plus with every
+method (wide, observed counts, k=100). `forest_trend.py` and `curves.py` use invented data.
+The global networks in the methods table are references only: the project needs one network per cell.
