@@ -52,3 +52,21 @@ The global networks in the methods table are references only: the project needs 
    correlation, ridge, lasso, NeighbourNet, signed forest.
 Secondary, never decides: genes found whatever the TF, plus and minus signs, 15% and 40% repression, small subtypes
 (21 cells per donor), clean data, 100 against 500 trees.
+
+### Result (jobs 337348, 337349, 337379; 76 of 76 tasks finished, 2026-12-28)
+Share of the top 30 that truly changes, observed counts, 300 cells per donor, 25% repression, mean of 5 seeds, best k:
+
+| method | k | score | seed SD | depth | AD | noise-free data, same k |
+|---|---|---|---|---|---|---|
+| correlation | 50 | 0.33 | 0.06 | 0.37 | 0.29 | 0.61 |
+| signed forest | 50 | 0.30 | 0.08 | 0.32 | 0.28 | 0.73 |
+| ridge | 30 | 0.30 | 0.08 | 0.31 | 0.28 | 0.73 |
+| lasso | 50 | 0.28 | 0.05 | 0.29 | 0.27 | 0.95 |
+| NeighbourNet | 50 | 0.07 | 0.03 | 0.01 | 0.13 | 0.38 |
+
+By the rules, correlation wins: highest score, false alarms about 5% (rule 2), shuffled 0.00, and it is the simplest. Its lead on ridge and
+the forest is small (0.03). Limits:
+- Of the links correlation calls at 10% FDR, 62 to 68% truly change (k = 50). Rule 2 only counts genes without any change, so it misses wrong TFs in the right gene.
+- Small subtypes (21 cells per donor): every method scores 0.00 to 0.01, the same as shuffled.
+- 500 trees score the same as 100. With 15% and 40% repression correlation is also highest (0.33 and 0.29).
+- NeighbourNet was run per donor with k set to ours; we did not tune it, so this doesn't show what it can do in its own setup.
