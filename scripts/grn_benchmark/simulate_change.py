@@ -7,6 +7,7 @@ real (35% line, 60% bend, 5% hump). Add +group, as in real+group, to change all 
 More parts, to make it harder as real data is (sizes are our assumptions): act (TF RNA is only a rough measure of TF activity), hidden (3 unmeasured
 causes push TFs and genes), mix (an unnoticed cell state that is more common in AD), pos (depth is known with an error), weak (TFs explain 20% of a gene, not 40%),
 full (all five), none (nothing changes, to count invented changes)."""
+import os
 import sys
 
 import numpy as np
@@ -26,7 +27,7 @@ def respond(x, shape, g):
 
 def simulate(rep, n, seed, D=24, P=100, G=300, B=1000, shape="line"):
     g = np.random.default_rng(seed); N = D * n
-    donor = np.repeat(np.arange(D), n); ad = np.arange(D) % 2 == 1; d = g.random(N); grp = np.arange(P) // 5; a = ad[donor]
+    donor = np.repeat(np.arange(D), n); ad = np.arange(D) % 2 == 1; d = g.random(N); w = P // 20; grp = np.arange(P) // w; a = ad[donor]
     R = g.permutation(np.repeat([0, .3, .6, .9], 5)); F = g.normal(size=(N, 20)); s = .6
     lev = lambda m, dep, don, dis: (d[:, None] - .5) * g.normal(0, dep, m) + g.normal(0, don, (D, m))[donor] + a[:, None] * g.normal(0, dis, m)
     X = s * (np.sqrt(R[grp]) * F[:, grp] + np.sqrt(1 - R[grp]) * g.normal(size=(N, P))) + lev(P, .3, .2, .1)
@@ -45,7 +46,7 @@ def simulate(rep, n, seed, D=24, P=100, G=300, B=1000, shape="line"):
         ch = []
     if "group" in more:
         ch = []
-        for q, i in enumerate(h.permutation(20)[:10] * 5 + h.integers(5, size=10)):
+        for q, i in enumerate(h.permutation(20)[:10] * w + h.integers(w, size=10)):
             on = W[i] != 0; kind[i, on] = 1 + q // 5; how[i, on] = h.integers(3) if q < 5 else (0, 0, 1, 2)[h.integers(4)]
     for q, t in enumerate(ch):
         i = g.choice(np.flatnonzero(W[:, t])); kind[i, t] = 1 if q < 30 else 2; how[i, t] = g.integers(3) if q < 30 else (0, 0, 1, 2)[g.integers(4)]
@@ -65,5 +66,5 @@ def simulate(rep, n, seed, D=24, P=100, G=300, B=1000, shape="line"):
 
 
 if __name__ == "__main__":
-    o = simulate(float(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), shape=sys.argv[5] if len(sys.argv) > 5 else "line"); np.savez(sys.argv[1], **o)
-    c = o["counts"]; print(c.shape, "median genes per cell", np.median((c > 0).sum(1)), "zeros TFs", (c[:, :100] == 0).mean().round(2), "targets", (c[:, 100:400] == 0).mean().round(2))
+    o = simulate(float(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), shape=sys.argv[5] if len(sys.argv) > 5 else "line", P=int(os.environ.get("TFS", 100))); np.savez(sys.argv[1], **o)
+    c = o["counts"]; print(c.shape, "median genes per cell", np.median((c > 0).sum(1)), "zeros TFs", (c[:, :o["W"].shape[0]] == 0).mean().round(2), "targets", (c[:, len(o["W"]):len(o["W"]) + 300] == 0).mean().round(2))

@@ -97,3 +97,7 @@ A literature check (CS-CORE, Su 2023; Fernandez-de-Retana 2026 preprint; TF acti
 **The rules of follow-up 2 stay, with `real+full` in place of `real` in tuning, deciding test and tie-breaker.** If no method reaches 5% there, `real` decides.
 On `none`, the method that wins may report at most 10% false alarms at p < 0.05, for depth and for AD.
 Not covered: about 1,000 TFs instead of 100, TFs that regulate each other, age, sex and post-mortem delay.
+
+### Follow-up 4: 1,000 TFs (written before any score was seen, 2026-12-28)
+`TFS=1000` repeats `real+full` with 1,000 TFs in 20 groups that rise together, 300 cells per donor, k = 50, seeds 0 to 4. The forest tries the same share of TFs per split
+as in the tuned setting. Reported next to the deciding test. If it points to another method than the deciding test, that goes to Duco instead of being settled by a rule.

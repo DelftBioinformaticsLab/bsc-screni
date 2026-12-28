@@ -1,4 +1,6 @@
 """Neighbours within a donor, ridge and lasso for the target genes, and the score for changing links."""
+import os
+
 import numpy as np
 from scipy.stats import t as tdist
 from sklearn.decomposition import PCA
@@ -9,7 +11,7 @@ try:
 except ImportError:  # the NeighbourNet environment has no numba, and doesn't need the lasso
     prange, njit = range, lambda **_: lambda f: f
 
-P, G = 100, 300
+P, G = int(os.environ.get("TFS", 100)), 300  # TFS=1000 for the wide simulations
 AL = np.logspace(-1, 4, 11)
 
 
