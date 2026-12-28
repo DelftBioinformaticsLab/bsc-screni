@@ -87,3 +87,13 @@ Shapes as an experiment in human cells suggests (`real`: 35% straight, 60% bend,
 3. **Tie-breaker: groups of targets** (`real+group`): all links of 5 TFs change with depth and of 5 others in AD. Score: share of the top 5 TFs that is right.
    Same margin, averaged over 300 and 700 cells. If that is a tie too, ridge, as the simpler one. 21 cells per donor is reported but doesn't decide.
 This replaces the rule of follow-up 1, which becomes background: `bend` and `mix` are less realistic than `real`.
+
+### Follow-up 3: harder in the ways real data is (2026-12-28, no score of follow-up 1 or 2 seen yet)
+**Error found in our own code:** `lognorm` used the simulation's true sequencing depth, which real data doesn't give. It now uses each cell's total count.
+The results above were made with the old version; `change/fixed` repeats the main test with the new one.
+
+A literature check (CS-CORE, Su 2023; Fernandez-de-Retana 2026 preprint; TF activity, TIGER 2024) gave these missing problems, now options of `simulate_change.py`:
+`act`, `hidden`, `mix`, `pos`, `weak`, and `full` for all five. Each also runs alone, to see which one hurts which method. `none` has no changes at all.
+**The rules of follow-up 2 stay, with `real+full` in place of `real` in tuning, deciding test and tie-breaker.** If no method reaches 5% there, `real` decides.
+On `none`, the method that wins may report at most 10% false alarms at p < 0.05, for depth and for AD.
+Not covered: about 1,000 TFs instead of 100, TFs that regulate each other, age, sex and post-mortem delay.

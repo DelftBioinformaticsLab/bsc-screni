@@ -14,7 +14,8 @@ AL = np.logspace(-1, 4, 11)
 
 
 def lognorm(o):
-    return np.log1p(o["counts"] / o["lib"][:, None])
+    """Corrects for sequencing depth with each cell's total count, as in real data. (Until 2026-12-28 this used the simulation's true value.)"""
+    c = o["counts"]; t = c.sum(1); return np.log1p(c / (t / t.mean())[:, None])
 
 
 def neighbours(z, donor, k, pcs=20):
