@@ -77,3 +77,13 @@ effects that level off or switch (`bend`), rise and then fall (`hump`), or a thi
 `run_curved.py`, k = 30 and 50, 5 seeds, 300 cells per donor, 25% repression. The forest replaces ridge as main method only if, on observed counts at each method's
 best k, its paired lead over ridge in `bend` or `mix` is larger than one standard deviation over seeds, with at most 10% false alarms. `hump` is an extreme case and doesn't decide.
 `curves.py` ranks TFs by the unsigned forest score. In the signed score, the rising and falling halves of a hump can cancel, so both are scored here.
+
+### Follow-up 2: a fair chance for the forest (rules written before any score was seen, including those of follow-up 1; 2026-12-28)
+Shapes as an experiment in human cells suggests (`real`: 35% straight, 60% bend, 5% hump; Domingo et al., eLife 100555), at 300 and 700 cells per donor.
+1. **Tuning on separate simulations** (seeds 10 to 12, `real`, 300 cells, k = 50): TFs tried per split 10, 33 or 100, at least 3, 5 or 10 cells per leaf.
+   The best mean score sets the signed forest for everything below. Ridge already sets its own penalty per gene.
+2. **Deciding test** (seeds 0 to 4): the main score, averaged over 300 and 700 cells per donor, observed counts, each method at its best k (30 or 50).
+   The signed forest replaces ridge if its paired lead is larger than one standard deviation over seeds, with at most 10% false alarms.
+3. **Tie-breaker: groups of targets** (`real+group`): all links of 5 TFs change with depth and of 5 others in AD. Score: share of the top 5 TFs that is right.
+   Same margin, averaged over 300 and 700 cells. If that is a tie too, ridge, as the simpler one. 21 cells per donor is reported but doesn't decide.
+This replaces the rule of follow-up 1, which becomes background: `bend` and `mix` are less realistic than `real`.

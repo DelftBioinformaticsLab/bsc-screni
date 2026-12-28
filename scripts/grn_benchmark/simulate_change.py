@@ -2,7 +2,8 @@
 24 donors (12 AD), 100 TFs in 20 groups that rise together to different degrees, 300 target genes with 4 TFs each, 1,000 other genes.
 30 genes have one link that grows, fades or flips with depth; 30 others have one that flips, disappears or appears in AD donors.
 Everything else (levels, donor shifts, data quality, also worse in AD) differs too, but those links stay the same.
-SHAPE is how a gene responds to a TF: line (default), bend (levels off or switches), hump (rises, then falls), mix (a third of each)."""
+SHAPE is how a gene responds to a TF: line (default), bend (levels off or switches), hump (rises, then falls), mix (a third of each),
+real (35% line, 60% bend, 5% hump). Add +group, as in real+group, to change all links of 5 TFs with depth and of 5 other TFs in AD, instead of single links."""
 import sys
 
 import numpy as np
@@ -12,6 +13,8 @@ def respond(x, shape, g):
     """The TF level as the gene feels it, with the same mean and spread as x, so only the shape differs."""
     if shape == "mix":
         shape = ("line", "bend", "hump")[g.integers(3)]
+    if shape == "real":
+        shape = g.choice(["line", "bend", "hump"], p=[.35, .6, .05])
     if shape == "line":
         return x
     u = (x - x.mean()) / x.std(); c = g.normal(0, .5); f = 1 / (1 + np.exp(-g.choice([2, 10]) * (u - c))) if shape == "bend" else -(u - c)**2
@@ -28,6 +31,11 @@ def simulate(rep, n, seed, D=24, P=100, G=300, B=1000, shape="line"):
     for t in range(G):
         W[[g.choice(np.flatnonzero(grp == h)) for h in g.choice(20, 4, False)], t] = np.where(g.random(4) < rep, -.5, .5)
     h = np.random.default_rng([seed, 1]); Y = np.zeros((N, G)); ch = g.permutation(G)[:60]
+    shape, _, group = shape.partition("+")
+    if group:
+        ch = []
+        for q, i in enumerate(h.permutation(20)[:10] * 5 + h.integers(5, size=10)):
+            on = W[i] != 0; kind[i, on] = 1 + q // 5; how[i, on] = h.integers(3) if q < 5 else (0, 0, 1, 2)[h.integers(4)]
     for q, t in enumerate(ch):
         i = g.choice(np.flatnonzero(W[:, t])); kind[i, t] = 1 if q < 30 else 2; how[i, t] = g.integers(3) if q < 30 else (0, 0, 1, 2)[g.integers(4)]
     for t in range(G):

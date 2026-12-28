@@ -114,7 +114,7 @@ def lasso_all(z, nn, nl=10, folds=5):
 
 def tests(W, donor, ad, depth):
     """Per link: change with depth (one slope per donor) and AD against control (one mean per donor, at mid depth). Returns score and p for both."""
-    D = len(ad); S, M = np.zeros((D, P, G)), np.zeros((D, P, G))
+    D = len(ad); P, G = W.shape[1:]; S, M = np.zeros((D, P, G)), np.zeros((D, P, G))
     for d in range(D):
         c = donor == d; x = depth[c] - .5; X = np.c_[np.ones(c.sum()), x]; b = np.linalg.lstsq(X, W[c].reshape(c.sum(), -1), rcond=None)[0]; M[d], S[d] = b.reshape(2, P, G)
     out = []
@@ -134,4 +134,13 @@ def score(W, o):
         r[f"{name}_called"] = call.sum(); r[f"{name}_called_right"] = y[call].mean() if call.any() else np.nan; r[f"{name}_called_found"] = (call & y).sum() / N
     r["hit"] = (r["depth_hit"] + r["ad_hit"]) / 2
     a = W.mean(0); c = (w0 != 0) & (kind == 0); r["plus_right"] = (a[c & (w0 > 0)] > 0).mean(); r["minus_right"] = (a[c & (w0 < 0)] < 0).mean()
+    return r
+
+
+def group_score(W, o, n=12):
+    """Per TF the mean weight of its n strongest targets (with the sign they have on average), tested like a link. For simulations with +group."""
+    a = W.mean(0); M = np.stack([(W[:, i, q] * np.sign(a[i, q])).mean(1) for i, q in enumerate(np.argsort(-np.abs(a), axis=1)[:, :n])], 1); r = {}
+    for q, name, (s, p) in zip((1, 2), ("depth", "ad"), tests(M[:, :, None], o["donor"], o["ad"], o["depth"])):
+        y = (o["kind"] == q).any(1); r[f"group_{name}_hit"] = y[np.argsort(-s[:, 0])[:y.sum()]].mean(); r[f"group_{name}_false"] = (p[~(o["kind"] > 0).any(1), 0] < .05).mean()
+    r["group_hit"] = (r["group_depth_hit"] + r["group_ad_hit"]) / 2
     return r
