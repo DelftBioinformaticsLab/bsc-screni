@@ -19,4 +19,8 @@ for best, sk in ((1, RandomForestRegressor), (0, ExtraTreesRegressor)):
         w = sk(1000, max_features=2, bootstrap=True, random_state=0, n_jobs=-1).fit(x[:, reg], x[:, g]).feature_importances_
         d = np.abs(U[0, :, g] / U[0, :, g].sum() - w).max(); print("largest gap to scikit-learn, gene", g, round(d, 3)); assert d < .02
 nn = np.arange(50)[None]; signed_forest(x, nn, reg, 2, 2, 1, 99, 1, 0)
+nn = np.stack([np.arange(a, a + 51) for a in range(0, 240, 8)]); ids = 435000 + np.arange(len(nn))
+full = signed_forest(x, nn, reg, 100, 3, 5, 99, 1, 7, ids)[0]
+assert np.array_equal(full[4:5][:, :, [8, 9]], signed_forest(x, nn[4:5], reg, 100, 3, 5, 99, 1, 7, ids[4:5], [8, 9])[0])  # recomputed alone
+assert not np.array_equal(full, signed_forest(x, nn, reg, 100, 3, 5, 99, 1, 8, ids)[0])
 print("all checks pass")

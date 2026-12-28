@@ -96,9 +96,8 @@ def _forest(X, y, skip, trees, mtry, min_leaf, max_depth, best_split, seed, out,
 
 
 @njit(cache=True, parallel=True)
-def signed_forest(x, nn, reg, trees, mtry, min_leaf, max_depth, best_split, seed):
-    """x: cells x genes; nn: per scored cell its neighbourhood. Returns signed and unsigned weights, cells x regulators x genes."""
-    C, R, G = len(nn), len(reg), x.shape[1]
+def _run(x, nn, reg, trees, mtry, min_leaf, max_depth, best_split, seed, ids, genes):
+    C, R, G = len(nn), len(reg), len(genes)
     S, U = np.zeros((C, R, G)), np.zeros((C, R, G))
     for c in prange(C):
         k = nn.shape[1]
@@ -106,7 +105,8 @@ def signed_forest(x, nn, reg, trees, mtry, min_leaf, max_depth, best_split, seed
         for r in range(R):
             for i in range(k):
                 X[r, i] = x[nn[c, i], reg[r]]
-        for g in range(G):
+        for j in range(G):
+            g = genes[j]
             skip = -1
             for r in range(R):
                 if reg[r] == g:
@@ -114,6 +114,14 @@ def signed_forest(x, nn, reg, trees, mtry, min_leaf, max_depth, best_split, seed
             for i in range(k):
                 y[i] = x[nn[c, i], g]
             s, u = np.zeros(R), np.zeros(R)
-            _forest(X, y, skip, trees, mtry, min_leaf, max_depth, best_split, seed + c * G + g, s, u)
-            S[c, :, g] = s; U[c, :, g] = u
+            _forest(X, y, skip, trees, mtry, min_leaf, max_depth, best_split, (seed + ids[c] * x.shape[1] + g) % 2**32, s, u)
+            S[c, :, j] = s; U[c, :, j] = u
     return S, U
+
+
+def signed_forest(x, nn, reg, trees, mtry, min_leaf, max_depth, best_split, seed, ids=None, genes=None):
+    """x: cells x genes; nn: per scored cell its neighbourhood. Returns signed and unsigned weights, cells x regulators x genes.
+    ids: a fixed number per scored cell. With the same seed and ids, any cell or gene can be recomputed on its own, exactly."""
+    ids = np.arange(len(nn)) if ids is None else np.asarray(ids, np.int64)
+    genes = np.arange(x.shape[1]) if genes is None else np.asarray(genes, np.int64)
+    return _run(x, nn, reg, trees, mtry, min_leaf, max_depth, best_split, seed, ids, genes)
