@@ -1,9 +1,13 @@
 """Neighbours within a donor, ridge and lasso for the target genes, and the score for changing links."""
 import numpy as np
-from numba import njit, prange
 from scipy.stats import t as tdist
 from sklearn.decomposition import PCA
 from sklearn.neighbors import NearestNeighbors
+
+try:
+    from numba import njit, prange
+except ImportError:  # the NeighbourNet environment has no numba, and doesn't need the lasso
+    prange, njit = range, lambda **_: lambda f: f
 
 P, G = 100, 300
 AL = np.logspace(-1, 4, 11)
