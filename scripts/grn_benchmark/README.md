@@ -70,3 +70,10 @@ the forest is small (0.03). Limits:
 - Small subtypes (21 cells per donor): every method scores 0.00 to 0.01, the same as shuffled.
 - 500 trees score the same as 100. With 15% and 40% repression correlation is also highest (0.33 and 0.29).
 - NeighbourNet was run per donor with k set to ours; we did not tune it, so this doesn't show what it can do in its own setup.
+
+### Follow-up: curved effects (rules written before any score was seen, 2026-12-28)
+All links in the main test are straight lines on the log scale, which favours correlation and ridge. `simulate_change.py ... SHAPE` repeats it with
+effects that level off or switch (`bend`), rise and then fall (`hump`), or a third of each and a third straight (`mix`); same spread, so only the shape differs.
+`run_curved.py`, k = 30 and 50, 5 seeds, 300 cells per donor, 25% repression. The forest replaces ridge as main method only if, on observed counts at each method's
+best k, its paired lead over ridge in `bend` or `mix` is larger than one standard deviation over seeds, with at most 10% false alarms. `hump` is an extreme case and doesn't decide.
+`curves.py` ranks TFs by the unsigned forest score. In the signed score, the rising and falling halves of a hump can cancel, so both are scored here.
