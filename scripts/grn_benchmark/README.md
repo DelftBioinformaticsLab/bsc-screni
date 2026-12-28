@@ -39,3 +39,16 @@ leaf size, depth, split type and k; `sum_forest.py` summarises. AUPRC ratio afte
 100, 500 and 2,000 trees score the same. `sign_check.py`: about half of the true repressors still get a plus with every
 method (wide, observed counts, k=100). `forest_trend.py` and `curves.py` use invented data.
 The global networks in the methods table are references only: the project needs one network per cell.
+
+## Main test: links that change (rules written 2026-12-28, before any score was seen)
+`simulate_change.py` makes one subtype with links that change with cortical depth or in AD donors, TFs that rise together,
+24 donors of different quality (worse in AD) and 25% repression. Neighbours always come from the same donor. k = 20, 30, 50.
+1. **Primary score:** of the 30 links with the largest change, the share that truly changes, averaged over depth and AD. Observed counts,
+   300 cells per donor, 25% repression, mean of 5 seeds. Per method the best k.
+2. **No inventing:** at p < 0.05, at most 10% of the pairs in genes without a change may come out, for depth and for AD.
+   A method above that can't win.
+3. The method must beat the same method on shuffled data (TF levels swapped within donor and depth bin).
+4. **Ties:** if the paired difference with the best is within one seed standard deviation, the simplest wins:
+   correlation, ridge, lasso, NeighbourNet, signed forest.
+Secondary, never decides: genes found whatever the TF, plus and minus signs, 15% and 40% repression, small subtypes
+(21 cells per donor), clean data, 100 against 500 trees.
