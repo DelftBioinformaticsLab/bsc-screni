@@ -1,6 +1,6 @@
 """python ks.py READ FIT OUT SUBCLASS   Which k gives networks that repeat? Uses donors with enough nuclei, and equally many nuclei for every k and every half.
 1. Two halves of ONE donor's nuclei (neighbours only from the same half) against halves of two DIFFERENT donors. Disagreement within a donor is noise; what is added between donors is a real or technical difference between donors.
-2. One nucleus: its 2k nearest nuclei are dealt into two sets of k. Does what makes this nucleus differ from the donor's average come back in the other set?
+2. (Biased below zero, replaced by one.py.) One nucleus: its 2k nearest nuclei are dealt into two sets of k. Does what makes this nucleus differ from the donor's average come back in the other set?
 Writes pooled tables only. Depth, diagnosis and donor traits aren't read."""
 import os
 import sys
