@@ -12,5 +12,9 @@ for kind, t in (("all", "1. Error removed compared with the donor's average, in 
     print("\n   Compared with the neighbours' average at the same k"); print(s.round(2).to_string())
     if kind == "all": p = d[d.kind == "penalty"]; print("\n2. Penalty chosen: median over subclasses, and how often ridge used no regulators at all (%)"); print(p.assign(none=p.none * 100).groupby(["engine", "regulators", "k"])[["median_penalty", "none"]].median().round(1).to_string())
     if kind == "all":
-        q = a[(a.engine == "ridge, one") & (a.regulators == "SCENIC")].pivot_table(index="subclass", columns="k", values="gain"); b = q.mean().idxmax(); print(f"\n   One shared penalty, SCENIC: best k is {b}. Every k minus the best, per subclass")
-        print(pd.DataFrame({"mean": (q.sub(q[b], axis=0)).mean(), "se": (q.sub(q[b], axis=0)).sem(), "subclasses better than the best k": q.gt(q[b], axis=0).sum()}).round(3).to_string())
+        for r in ("Lambert", "SCENIC"):
+            q = a[(a.engine == "ridge, one") & (a.regulators == r)].pivot_table(index="subclass", columns="k", values="gain"); b = q.mean().idxmax(); print(f"\n   One shared penalty, {r}: best k is {b}. Every k minus the best, per subclass")
+            print(pd.DataFrame({"mean": (q.sub(q[b], axis=0)).mean(), "se": (q.sub(q[b], axis=0)).sem(), "subclasses better than the best k": q.gt(q[b], axis=0).sum()}).round(3).to_string())
+            o = q - a[(a.engine == "ridge, own") & (a.regulators == r)].pivot_table(index="subclass", columns="k", values="gain"); print("   Shared minus separate penalties"); print(pd.DataFrame({"mean": o.mean(), "se": o.sem(), "subclasses above 0": (o > 0).sum()}).round(3).to_string())
+f = Path(sys.argv[1]) / "lambert_not_in_data.txt"
+if f.exists(): print("\nLambert TFs whose name is not in the data:", len(f.read_text().split()), "\n" + f.read_text())

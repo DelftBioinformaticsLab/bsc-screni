@@ -13,7 +13,7 @@ from sklearn.ensemble import RandomForestRegressor
 
 from settings import SEED, near, norm, pcs, variable
 
-AL = np.logspace(-1, 6, 15); KS = [int(k) for k in os.environ.get("KS", "20 30 50 100").split()]; FK = [int(k) for k in os.environ.get("FK", "30 50").split()]; MIN = int(os.environ.get("MIN", 0))  # MIN: only donors with this many nuclei
+AL = np.logspace(-1, 6, 15); KS = [int(k) for k in os.environ.get("KS", "20 30 50 100").split()]; FK = [int(k) for k in os.environ.get("FK", "30 50").split()]; HVG = int(os.environ.get("HVG", 5000)); MIN = int(os.environ.get("MIN", 0))  # MIN: only donors with this many nuclei
 
 
 def curve(X, Y, x, y, v):
@@ -30,9 +30,10 @@ def main():
     for f in sorted(prep.glob("who*.npy")):
         a = np.load(f); m = a[:, 0] == q
         if m.any(): X.append(sp.load_npz(prep / f.name.replace("who", "x").replace("npy", "npz"))[m]); w.append(a[m, 1])
+    if q == 0: (out / "lambert_not_in_data.txt").write_text(" ".join(sorted(lam - set(genes))) + "\n")
     donor = np.concatenate(w) if w else np.array([]); ds, size = np.unique(donor, return_counts=True); ds = ds[size >= MIN]; D = len(ds)
     if D < 10: return print(name, "skipped: fewer than 10 donors with enough nuclei")
-    keep = np.isin(donor, ds); X = sp.vstack(X).tocsr()[keep]; donor = donor[keep]; g = np.random.default_rng([SEED, 1]); A = X.copy(); A.data = g.binomial(X.data.astype(int), .8).astype("f4"); A.eliminate_zeros(); la = norm(A, np.asarray(A.sum(1)).ravel()).tocsr().log1p(); p = pcs(la, donor, variable(A, donor)[:5000], 20)
+    keep = np.isin(donor, ds); X = sp.vstack(X).tocsr()[keep]; donor = donor[keep]; g = np.random.default_rng([SEED, 1]); A = X.copy(); A.data = g.binomial(X.data.astype(int), .8).astype("f4"); A.eliminate_zeros(); la = norm(A, np.asarray(A.sum(1)).ravel()).tocsr().log1p(); p = pcs(la, donor, variable(A, donor)[:HVG], 20)
     z = norm(X, np.asarray(X.sum(1)).ravel()).tocsr().log1p().tocsr(); ok = share >= .05; plain = np.flatnonzero(~L & ~C & ok); bn = np.digitize(share, [.05, .1, .2, .5]); T = np.concatenate([g.permutation(plain[bn[plain] == b])[:200] for b in range(1, 5)]); lists = {"SCENIC": np.flatnonzero(C & ok), "Lambert": np.flatnonzero(L & ok)}
     free = [i for i in g.permutation(plain) if i not in set(T)]; oth = []
     for i in lists["SCENIC"]:

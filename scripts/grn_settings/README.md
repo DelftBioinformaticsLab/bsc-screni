@@ -35,3 +35,8 @@ Now everything is scored against the donor's average. Neighbours: 5,000 variable
 Duco chose one shared penalty. `submit_larger_k.sh` compares k = 50, 100, 150 and 200, for donors with at least 250 nuclei of the cell type, so that every k uses the same donors.
 **k:** the smallest k that is at most one standard error (of the difference per cell type) below the best, with one shared penalty and SCENIC TFs. If 200 is still best, no larger k is tried: 200 neighbours is most of what many donors have, and the network stops being the cell's own. Then the choice goes to Duco.
 **1,000 TFs:** 15 new simulated datasets (`wide300`, seeds 5 to 19; seeds 0 to 4 suggested the questions and don't count). Main question: does one shared penalty find more changed links than the extremely strong one (1e6, practically correlation), averaged over k = 30 and 50? Yes if the mean difference is above two standard errors. Second question, same rule: does a fixed penalty of 100 beat the shared one?
+
+## Check with the final settings (rules written before any score, 2026-12-30)
+Duco chose 3,000 variable genes for finding neighbours and Lambert 2018 as the TF list. k and the shared penalty were chosen with 5,000 genes, so `submit_final_check.sh` repeats `submit_larger_k.sh` with 3,000; Lambert now counts.
+**k:** 100 stays if it is at most one standard error (of the difference per cell type) below the best; otherwise the smallest k that is. **Penalty:** one shared penalty stays if it beats separate ones by more than two standard errors at that k.
+It also lists the Lambert names that aren't in the data, because genes get renamed (ARNTL is now BMAL1).
