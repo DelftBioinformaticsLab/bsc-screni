@@ -27,3 +27,8 @@ def ridge(x, tf, a):
     """x: neighbourhood x genes (log). Weights TFs x genes. A TF never predicts itself: that column is refitted without it, in closed form."""
     Y = std(x.astype("f8")); X = Y[:, tf]; S = np.linalg.solve(X @ X.T + a * np.eye(len(X)), Y); W = X.T @ S; h = np.einsum("ij,ij->j", X, S[:, tf])
     W[:, tf] /= 1 - h; W[np.arange(len(tf)), tf] = 0; return W
+
+
+def ridge_all(x, tf, a):
+    """The same for one network from all nuclei of a donor at once (many nuclei): solved on the TF side."""
+    Y = std(x.astype("f8")); X = Y[:, tf]; B = np.linalg.inv(X.T @ X + a * np.eye(len(tf))); W = B @ (X.T @ Y); W[:, tf] = -B / np.diag(B); W[np.arange(len(tf)), tf] = 0; return W

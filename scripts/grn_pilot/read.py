@@ -16,6 +16,8 @@ index = lambda e: np.asarray(read_elem(h[e][h[e].attrs["_index"]])).astype(str)
 o = pd.DataFrame({c: np.asarray(read_elem(h["obs"][c])).astype(str) for c in ("Subclass", "Donor ID")}); ours = pd.Index(index("obs")).isin(pd.read_csv(sys.argv[2], usecols=["nucleus_id"])["nucleus_id"].astype(str)); subs = sorted(o.Subclass[ours].unique())
 donor = pd.factorize(o["Donor ID"], sort=True)[0]; sub = pd.Categorical(o.Subclass, categories=subs).codes; pick = np.random.default_rng(SEED).permutation(np.unique(donor[ours]))[:D]; m = ours & np.isin(donor, pick)
 if b == 0:
+    c = h["obs"]["__categories"]["Subclass"] if "__categories" in h["obs"] and "Subclass" in h["obs"]["__categories"] else None; c = None if c is None else np.asarray(read_elem(c)).astype(str)
+    pd.DataFrame(dict(number=range(len(subs)), code=subs, name=[c[int(s)] if c is not None and s.isdigit() else s for s in subs])).to_csv(out / "names.csv", index=False)
     n = pd.crosstab(sub[ours], donor[ours]); ok = n > K; pd.DataFrame(dict(subclass=np.array(subs)[n.index], donors=(n > 0).sum(1).values, donors_kept=ok.sum(1).values, nuclei=n.sum(1).values, nuclei_kept=n.where(ok, 0).sum(1).values)).to_csv(out / "count.csv", index=False)
 lo, hi = np.linspace(0, len(o), B + 1).astype(int)[b:b + 2]; rows, who = [], []
 for s in range(lo, hi, 5000):
