@@ -19,3 +19,14 @@ Lambert with shuffled cells, and as many other genes that are detected equally o
 
 What it can't show: that a TF really regulates a gene. If other genes predict as well as TFs, prediction reflects shared cell state, and the TF list rests on biology, not on this test.
 Neighbours are drawn from at most 1,000 cells per donor and subclass, and k is judged on 80% of the counts, so k may come out slightly high for full data.
+
+## Follow-up: ridge's penalty, and plain kScReNI (`engines.py`, rules written before any score, 2026-12-30)
+The first test showed that ridge predicts a hidden SEA-AD cell 0.7 to 1.2% worse than its neighbours' plain average, so its penalty is probably too weak too often. It also scored every k against its own average, so ks couldn't be compared.
+Now everything is scored against the donor's average. Neighbours: 5,000 variable genes, 20 components, 5% cut-off (rules 1 and 3 above).
+
+- **own:** each cell and gene picks its own penalty from 20 to 100 cells (as before, but "no regulators" is now allowed too). **cell:** one per cell. **gene:** one per gene. **one:** one for all. Shared ones are chosen on half of the donors and tested on the other half.
+- **plain kScReNI:** raw counts, all detected genes except the target as predictors, 100 full-size trees, sqrt(genes) per split. 4 cells per donor and 120 genes, k = 30 and 50. The others are scored on the same cells and genes.
+- `../grn_benchmark/run_penalty.py` does the same on the simulated changing links (`full300`, `full700`, `fullgroup300`, and `wide300` with 1,000 TFs), plus fixed penalties, which are only for insight.
+
+**Rules.** (1) Take the way of choosing the penalty that predicts best on SEA-AD with SCENIC TFs at its best k; within one standard error, the simplest (one, gene, cell, own). It may not find fewer changed links in the simulations than `own` by more than one standard deviation over seeds.
+(2) k is the smallest within one standard error of the best for that choice. (3) Ridge stays the main method. If plain kScReNI beats it by more than two standard errors on SEA-AD and also finds more changed links, that goes to Duco.
