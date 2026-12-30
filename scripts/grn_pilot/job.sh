@@ -1,0 +1,15 @@
+#!/bin/bash
+#SBATCH --account=daic-eemcs-insy-prb
+#SBATCH --partition=daic-eemcs-insy-prb,all
+#SBATCH --output=logs/%x_%A_%a.out
+# job.sh read|fit|build|summary; paths come from submit.sh
+set -euo pipefail
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONWARNINGS=ignore NUMBA_NUM_THREADS=${SLURM_CPUS_PER_TASK:-4} NUMBA_CACHE_DIR=${TMPDIR:-/tmp}/nb_$SLURM_JOB_ID
+PY=$HOME/linuxhome/pyscreni/.pixi/envs/default/bin/python; i=${SLURM_ARRAY_TASK_ID:-0}
+case $1 in
+  read) $PY code/read.py "$RNA" "$MAP" "$OUT/read" "$i" "$BLOCKS" "$DONORS" ;;
+  fit) $PY code/fit.py "$PREP" "$OUT/fit" "$i" code/lambert.txt ;;
+  build) $PY code/build.py "$OUT/read" "$OUT/fit" "$OUT/net" "$i" ;;
+  summary) $PY code/summary.py "$OUT/read" "$OUT/net" > "$OUT/summary.txt" ;;
+esac
+echo TASK-OK
