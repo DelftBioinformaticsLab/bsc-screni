@@ -110,4 +110,13 @@ as in the tuned setting. Reported next to the deciding test. If it points to ano
 
 ### Decision (2026-12-30)
 **Ridge is the main method; plain kScReNI (the original unsigned random forest) runs alongside**, on the same cells, neighbours and genes. Decided with 24 of 90 runs of the deciding test in.
-The remaining runs finish and are reported by the rules above, whatever they show.
+The test was stopped by choice on the same evening, after 31 of 90 runs (jobs 347327, 347328). So it is incomplete, and the rules above were not applied in full.
+The 1,000-TF runs never started, and there is no 700-cell run at k = 50. `real+full`, correlation / ridge / signed forest:
+
+| cells per donor, k | seeds | top 30 links | top 5 TF groups |
+|---|---|---|---|
+| 300, 30 | 0-2 | 0.23 / 0.19 / 0.18 | 0.27 / 0.40 / 0.27 |
+| 300, 50 | 0-2 | 0.28 / 0.20 / 0.22 | 0.23 / 0.27 / 0.27 |
+| 700, 30 | 0-1 | 0.38 / 0.37 / 0.33 | 0.45 / 0.50 / 0.25 |
+
+False alarms on `none` (2 seeds): 5 to 6% for all three.
