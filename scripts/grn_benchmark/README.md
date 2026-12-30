@@ -120,3 +120,9 @@ The 1,000-TF runs never started, and there is no 700-cell run at k = 50. `real+f
 | 700, 30 | 0-1 | 0.38 / 0.37 / 0.33 | 0.45 / 0.50 / 0.25 |
 
 False alarms on `none` (2 seeds): 5 to 6% for all three.
+
+### Seeds
+From 2026-12-30 every new random step uses the project's one seed, **20051006** (`src/screni/seed.py`, commit b322f0e on `final-duco-spatial-grn`).
+Repeated simulations need different random draws, so simulation i uses `np.random.default_rng([SEED, i])`.
+Everything above keeps its own seeds and isn't rerun for this: simulations 0 to 4 (or 0 to 5), signed forest 42, forest baseline 100, PCA, shuffling and tie-breaking 0,
+random baseline 1, thesis rerun its published seeds. If the stopped deciding test is ever finished, it keeps simulations 0 to 4, so old and new runs can be combined.
