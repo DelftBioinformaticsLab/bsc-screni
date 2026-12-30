@@ -101,3 +101,9 @@ Not covered: about 1,000 TFs instead of 100, TFs that regulate each other, age, 
 ### Follow-up 4: 1,000 TFs (written before any score was seen, 2026-12-28)
 `TFS=1000` repeats `real+full` with 1,000 TFs in 20 groups that rise together, 300 cells per donor, k = 50, seeds 0 to 4. The forest tries the same share of TFs per split
 as in the tuned setting. Reported next to the deciding test. If it points to another method than the deciding test, that goes to Duco instead of being settled by a rule.
+
+### Results so far (2026-12-30)
+- **Curved effects** (follow-up 1, job 337683, old normalisation): correlation / ridge / signed forest at best k: straight 0.33 / 0.30 / 0.30, bend 0.28 / 0.24 / 0.25, mix 0.23 / 0.20 / 0.19, hump 0.08 / 0.08 / 0.08.
+  The unsigned forest gets 0.02 to 0.05 with noise. On clean humps it gets 0.53 against 0.27 for the signed one: the signs cancel.
+- **Main test with total counts** (job 337824): 0.33 / 0.29 / 0.30. The normalisation error hardly mattered.
+- **Forest tuning** on `real+full` (job 337824): best are 10 TFs per split with at least 3 or 5 cells per leaf, both 0.239. We keep 5, the setting used so far. Others 0.18 to 0.23.
