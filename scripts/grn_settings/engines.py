@@ -1,6 +1,7 @@
 """Which engine predicts a hidden SEA-AD cell best? python engines.py PREP OUT SUBCLASS_NUMBER LAMBERT.txt SCENIC.txt
 Compares ridge with four ways to choose its penalty, plain kScReNI and the neighbours' plain average, all against the donor's average, so ks can be compared.
 Shared penalties are chosen on one half of the donors and tested on the other. Only pooled means and standard errors over donors are written."""
+import os
 import sys
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from sklearn.ensemble import RandomForestRegressor
 
 from settings import SEED, near, norm, pcs, variable
 
-AL = np.logspace(-1, 6, 15); KS = [20, 30, 50, 100]; FK = [30, 50]
+AL = np.logspace(-1, 6, 15); KS = [int(k) for k in os.environ.get("KS", "20 30 50 100").split()]; FK = [int(k) for k in os.environ.get("FK", "30 50").split()]; MIN = int(os.environ.get("MIN", 0))  # MIN: only donors with this many nuclei
 
 
 def curve(X, Y, x, y, v):
@@ -29,9 +30,9 @@ def main():
     for f in sorted(prep.glob("who*.npy")):
         a = np.load(f); m = a[:, 0] == q
         if m.any(): X.append(sp.load_npz(prep / f.name.replace("who", "x").replace("npy", "npz"))[m]); w.append(a[m, 1])
-    donor = np.concatenate(w) if w else np.array([]); ds = np.unique(donor); D = len(ds)
+    donor = np.concatenate(w) if w else np.array([]); ds, size = np.unique(donor, return_counts=True); ds = ds[size >= MIN]; D = len(ds)
     if D < 10: return print(name, "skipped: fewer than 10 donors with enough nuclei")
-    X = sp.vstack(X).tocsr(); g = np.random.default_rng([SEED, 1]); A = X.copy(); A.data = g.binomial(X.data.astype(int), .8).astype("f4"); A.eliminate_zeros(); la = norm(A, np.asarray(A.sum(1)).ravel()).tocsr().log1p(); p = pcs(la, donor, variable(A, donor)[:5000], 20)
+    keep = np.isin(donor, ds); X = sp.vstack(X).tocsr()[keep]; donor = donor[keep]; g = np.random.default_rng([SEED, 1]); A = X.copy(); A.data = g.binomial(X.data.astype(int), .8).astype("f4"); A.eliminate_zeros(); la = norm(A, np.asarray(A.sum(1)).ravel()).tocsr().log1p(); p = pcs(la, donor, variable(A, donor)[:5000], 20)
     z = norm(X, np.asarray(X.sum(1)).ravel()).tocsr().log1p().tocsr(); ok = share >= .05; plain = np.flatnonzero(~L & ~C & ok); bn = np.digitize(share, [.05, .1, .2, .5]); T = np.concatenate([g.permutation(plain[bn[plain] == b])[:200] for b in range(1, 5)]); lists = {"SCENIC": np.flatnonzero(C & ok), "Lambert": np.flatnonzero(L & ok)}
     free = [i for i in g.permutation(plain) if i not in set(T)]; oth = []
     for i in lists["SCENIC"]:
@@ -61,7 +62,8 @@ def main():
     def save(kind, e, b, d):
         B = np.array([b[d == x].mean() for x in ds])
         for (k, m, s), x in e.items(): y = np.array([x[d == i].mean() for i in ds]); a = np.array([e[k, "average", ""][d == i].mean() for i in ds]); f = lambda u: (u.mean() / B.mean() * 100, u.std(ddof=1) / D**.5 / B.mean() * 100); rows.append(dict(kind=kind, k=k, engine=m, regulators=s, gain=f(B - y)[0], se=f(B - y)[1], over_average=f(a - y)[0], over_average_se=f(a - y)[1]))
-    save("all", err, base, dc); sub = {u: x[np.ix_(fc, ft)] for u, x in err.items() if u[0] in FK}; sub |= {(k, "plain kScReNI", ""): np.array(F[i * len(fc):(i + 1) * len(fc)]) for i, k in enumerate(FK)}; save("with kScReNI", sub, base[np.ix_(fc, ft)], dc[fc])
+    save("all", err, base, dc)
+    if FK: sub = {u: x[np.ix_(fc, ft)] for u, x in err.items() if u[0] in FK}; sub |= {(k, "plain kScReNI", ""): np.array(F[i * len(fc):(i + 1) * len(fc)]) for i, k in enumerate(FK)}; save("with kScReNI", sub, base[np.ix_(fc, ft)], dc[fc])
     d = pd.DataFrame(rows); d.insert(0, "subclass", name); d.insert(1, "donors", D); d.to_csv(out / f"engines_{q}.csv", index=False); print(name, "done,", D, "donors")
 
 
