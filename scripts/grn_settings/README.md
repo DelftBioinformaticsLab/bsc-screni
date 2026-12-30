@@ -1,0 +1,21 @@
+# Which settings does SEA-AD itself support?
+
+Chooses the number of variable genes, PCA components, neighbours, the detection cut-off and the TF list on SEA-AD RNA (27 donors), without reading cortical depth or AD status.
+`bash submit.sh` on the DAIC runs everything; `summary.txt` holds pooled numbers only (means over donors, subclasses with at least 10 donors).
+
+**Neighbours.** Every count goes to part A (80%) or part B (20%) at random, so their noise is independent (count splitting, molecular cross-validation).
+Neighbours are chosen on A within the donor and subclass. Their mean predicts B of the cell itself. Score: squared error removed compared with the donor's mean, every gene weighted equally.
+Tested: 500, 1,000, 2,000, 3,000, 5,000 variable genes and 2,000 random ones; 10, 20, 30, 50 components; k = 10, 20, 30, 50, 100.
+
+**Regulators.** Ridge on a cell's neighbours predicts the cell itself, which is left out of its own neighbourhood. Regulators: Lambert 2018 (1,639 TFs), SCENIC (1,892),
+Lambert with shuffled cells, and as many other genes that are detected equally often. Targets are genes on neither list.
+
+## Rules (written before any SEA-AD score was seen, 2026-12-30)
+1. **Variable genes, components:** the smallest number that loses at most one standard error (over subclasses) against the best setting.
+2. **k:** main k is the best of 20, 30 and 50 for ridge with Lambert TFs; the other two are the robustness check. If all are within one standard error: 30.
+3. **Cut-off:** the lowest detection rate from which on neighbours beat the donor mean by more than two standard errors in most subclasses.
+4. **TF list:** Lambert, unless SCENIC predicts better by more than one standard error at the main k.
+5. **Is there signal?** Lambert TFs must predict better than shuffled ones by more than two standard errors. If not, that is reported and discussed before any network is made.
+
+What it can't show: that a TF really regulates a gene. If other genes predict as well as TFs, prediction reflects shared cell state, and the TF list rests on biology, not on this test.
+Neighbours are drawn from at most 1,000 cells per donor and subclass, and k is judged on 80% of the counts, so k may come out slightly high for full data.

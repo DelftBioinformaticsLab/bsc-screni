@@ -39,7 +39,7 @@ def ridge(x, reg):
         for a in ALPHAS:
             f = s**2 / (s**2 + a)
             h = (U**2 @ f) + 1 / n
-            err = (((Y - U @ (f[:, None] * UY)) / (1 - np.minimum(h, 0.999))[:, None]) ** 2).sum(0)
+            err = (((Y - U @ (f[:, None] * UY)) / (1 - np.minimum(h, 1 - 1e-9))[:, None]) ** 2).sum(0)
             m = err < best
             best[m] = err[m]
             B[:, m] = Vt.T @ ((s / (s**2 + a))[:, None] * UY[:, m])

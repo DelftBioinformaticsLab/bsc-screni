@@ -126,3 +126,9 @@ From 2026-12-30 every new random step uses the project's one seed, **20051006** 
 Repeated simulations need different random draws, so simulation i uses `np.random.default_rng([SEED, i])`.
 Everything above keeps its own seeds and isn't rerun for this: simulations 0 to 4 (or 0 to 5), signed forest 42, forest baseline 100, PCA, shuffling and tie-breaking 0,
 random baseline 1, thesis rerun its published seeds. If the stopped deciding test is ever finished, it keeps simulations 0 to 4, so old and new runs can be combined.
+
+### Bug found in ridge (2026-12-30)
+The leave-one-out error capped the leverage at 0.999. With few cells and many TFs the weakest penalties go past that, their error looked too small, and ridge picked too weak a penalty.
+Fixed in `change.py`, `run_methods.py` and `cell_specificity.py`; the exact formula matches brute-force leave-one-out (100 and 300 predictors).
+- **100 TFs (all results above):** hardly affected. One simulation (`real+full`, 300 cells per donor, seed 0): another penalty in 6% (k = 30) and 0.3% (k = 50) of the cell-gene pairs, score 0.27 to 0.27 and 0.23 to 0.25. Not rerun in full.
+- **1,000 TFs:** 66 to 77% of the penalties were wrong. No 1,000-TF result had been made yet.

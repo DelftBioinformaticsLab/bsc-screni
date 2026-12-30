@@ -51,7 +51,7 @@ def ridge(x):
     """One penalty per gene by leave-one-out, closed form."""
     x = std(x); Y = x[:, P:P + G]; n = len(x); U, s, V = np.linalg.svd(x[:, :P], full_matrices=False); UY = U.T @ Y; best = np.full(G, np.inf); B = np.zeros((P, G))
     for a in AL:
-        f = s**2 / (s**2 + a); h = U**2 @ f + 1 / n; e = (((Y - U @ (f[:, None] * UY)) / (1 - np.minimum(h, .999))[:, None])**2).sum(0); m = e < best
+        f = s**2 / (s**2 + a); h = U**2 @ f + 1 / n; e = (((Y - U @ (f[:, None] * UY)) / (1 - np.minimum(h, 1 - 1e-9))[:, None])**2).sum(0); m = e < best
         best[m] = e[m]; B[:, m] = V.T @ ((s / (s**2 + a))[:, None] * UY[:, m])
     return B
 

@@ -51,7 +51,7 @@ def local(i, idx):
     best, B = (Y**2).sum(0) * (len(idx) / (len(idx) - 1)) ** 2, np.zeros_like(g)    # no local change unless it predicts better
     for a in np.logspace(0, 4, 9):
         f = s**2 / (s**2 + a)
-        h = np.minimum(U**2 @ f + 1 / len(idx), 0.999)
+        h = np.minimum(U**2 @ f + 1 / len(idx), 1 - 1e-9)
         e = (((Y - U @ (f[:, None] * UY)) / (1 - h)[:, None]) ** 2).sum(0)
         b = e < best
         best[b] = e[b]
