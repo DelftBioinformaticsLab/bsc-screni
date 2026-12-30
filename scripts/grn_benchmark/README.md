@@ -107,3 +107,7 @@ as in the tuned setting. Reported next to the deciding test. If it points to ano
   The unsigned forest gets 0.02 to 0.05 with noise. On clean humps it gets 0.53 against 0.27 for the signed one: the signs cancel.
 - **Main test with total counts** (job 337824): 0.33 / 0.29 / 0.30. The normalisation error hardly mattered.
 - **Forest tuning** on `real+full` (job 337824): best are 10 TFs per split with at least 3 or 5 cells per leaf, both 0.239. We keep 5, the setting used so far. Others 0.18 to 0.23.
+
+### Decision (2026-12-30)
+**Ridge is the main method; plain kScReNI (the original unsigned random forest) runs alongside**, on the same cells, neighbours and genes. Decided with 24 of 90 runs of the deciding test in.
+The remaining runs finish and are reported by the rules above, whatever they show.
